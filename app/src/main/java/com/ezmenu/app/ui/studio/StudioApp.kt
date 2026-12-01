@@ -53,13 +53,20 @@ import com.ezmenu.app.navigation.Routes
     val route=entry?.destination?.route
     val tabs=listOf("library" to "食谱","discover" to "灵感","journal" to "手记","profile" to "我的")
     val icons=listOf(MsGlyph.MenuBook,MsGlyph.Explore,MsGlyph.HistoryEdu,MsGlyph.PersonOutline)
-    val open: (Long)->Unit = { nav.navigate("recipe/"+it) }
+    val open: (Long)->Unit = { nav.navigate("recipe/"+it) { launchSingleTop = true } }
     val editor: (Long?)->Unit = { nav.navigate(Routes.editor(it)) }
-    val cook: (Long,Int)->Unit = { id,n -> nav.navigate("cook/"+id+"?servings="+n) }
+    val cook: (Long,Int)->Unit = { id,n -> nav.navigate("cook/"+id+"?servings="+n) { launchSingleTop = true } }
+    val selectTab: (String) -> Unit = { tab ->
+        if (nav.currentDestination?.route != tab) nav.navigate(tab) {
+            popUpTo("library") { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
     val graph=remember(nav) { nav.createGraph(startDestination="library") {
-                composable("library") { CompositionLocalProvider(LocalCoverVisibility provides this) { LibraryChapter(open,editor,{nav.navigate("discover")},cook) } }
+                composable("library") { CompositionLocalProvider(LocalCoverVisibility provides this) { LibraryChapter(open,editor,{selectTab("discover")},cook,{nav.navigate("drafts")}) } }
                 composable("discover") { InspirationChapter(open) }
-                composable("journal") { JournalChapter(onOpen={nav.navigate("entry/"+it)}) }
+                composable("journal") { JournalChapter(onOpen={nav.navigate("entry/"+it)}, onDiscover={selectTab("discover")}) }
                 composable("profile") { ProfileChapter({nav.navigate("settings")},{nav.navigate("archive")},{nav.navigate("trash")},{nav.navigate("drafts")},{nav.navigate("about")}) }
                 composable("settings") { SettingsChapter { nav.popBackStack() } }
                 composable("archive") { ArchiveChapter { nav.popBackStack() } }
@@ -70,7 +77,7 @@ import com.ezmenu.app.navigation.Routes
                     CompositionLocalProvider(LocalCoverVisibility provides this) { RecipeChapter(e.arguments!!.getLong("recipeId"),{nav.popBackStack()},editor,cook,{nav.navigate("entry/"+it)},{nav.navigate("share/recipe/"+it)}) }
                 }
                 composable("entry/{id}",listOf(navArgument("id"){type=NavType.LongType})) { e ->
-                    JournalEntryChapter(e.arguments!!.getLong("id"),{nav.popBackStack()},{nav.navigate("share/journal/"+it)})
+                    JournalEntryChapter(e.arguments!!.getLong("id"),{nav.popBackStack()},{nav.navigate("share/journal/"+it)},open)
                 }
                 composable("share/{kind}/{id}",listOf(navArgument("kind"){type=NavType.StringType},navArgument("id"){type=NavType.LongType})) { e ->
                     ShareChapter(e.arguments!!.getString("kind")!!,e.arguments!!.getLong("id")){nav.popBackStack()}
@@ -90,16 +97,14 @@ import com.ezmenu.app.navigation.Routes
             val gap=if(footer)if(androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f)160.dp else 96.dp else 16.dp
             SnackbarHost(snack,Modifier.padding(bottom=gap)){data->Snackbar(data,shape=RoundedCornerShape(14.dp))}
         },
-        bottomBar={if(route in tabs.map{it.first}) ChapterNavigation(route,tabs,icons){tab->
-            nav.navigate(tab){popUpTo("library"){saveState=true};launchSingleTop=true;restoreState=true}
-        }}
+        bottomBar={if(route in tabs.map{it.first}) ChapterNavigation(route,tabs,icons,selectTab)}
 
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             SharedTransitionLayout {
                 CompositionLocalProvider(LocalCoverTransition provides this){
                     NavHost(nav,graph,
-                        enterTransition={if(targetState.destination.route=="recipe/{recipeId}")fadeIn(tween(340,easing=EditorialEasing)) else fadeIn(tween(200))+slideInHorizontally(tween(260,easing=EditorialEasing)){it/20}},
+                        enterTransition={if(initialState.destination.route in tabs.map { it.first } && targetState.destination.route in tabs.map { it.first }) fadeIn(tween(150)) else if(targetState.destination.route=="recipe/{recipeId}")fadeIn(tween(340,easing=EditorialEasing)) else fadeIn(tween(200))+slideInHorizontally(tween(260,easing=EditorialEasing)){it/20}},
                         exitTransition={fadeOut(tween(160))},
                         popEnterTransition={fadeIn(tween(300,easing=EditorialEasing))},
                         popExitTransition={fadeOut(tween(240))+slideOutHorizontally(tween(280,easing=EditorialEasing)){it/24}})

@@ -4,10 +4,38 @@ import androidx.room.*
 import com.ezmenu.app.data.local.entity.*
 import kotlinx.coroutines.flow.Flow
 
+data class JournalListItem(
+    val id: Long, val cookedAt: Long, val servings: Int, val recipeTitle: String,
+    val coverRef: String?, val note: String, val nextTime: String, val photosJson: String, val source: String,
+)
+
+data class JournalDish(val recipeId: Long?, val title: String, val meals: Int)
+data class DraftListing(val listKey: String, val recipeId: Long?, val title: String, val updatedAt: Long)
+
 @Dao
 interface JournalDao {
     @Query("SELECT * FROM cook_logs WHERE (:recipeId IS NULL OR recipeId=:recipeId) ORDER BY cookedAt DESC,id DESC LIMIT :limit")
     fun timeline(recipeId: Long? = null, limit: Int = 60): Flow<List<CookLogEntity>>
+    @Query("""
+        SELECT l.id,l.cookedAt,l.servings,l.recipeTitle,l.coverRef,l.note,l.nextTime,l.photosJson,l.source
+        FROM cook_logs l LEFT JOIN recipes r ON r.id=l.recipeId
+        WHERE (:recipeId IS NULL OR l.recipeId=:recipeId)
+          AND (:detachedTitle IS NULL OR (l.recipeId IS NULL AND l.recipeTitle=:detachedTitle))
+          AND (:pattern='%' OR COALESCE(NULLIF(l.recipeTitle,''),'旧版料理记录') LIKE :pattern ESCAPE '\' OR r.title LIKE :pattern ESCAPE '\'
+               OR l.note LIKE :pattern ESCAPE '\' OR l.nextTime LIKE :pattern ESCAPE '\')
+        ORDER BY l.cookedAt DESC,l.id DESC LIMIT :limit
+    """)
+    fun searchEntries(pattern: String, recipeId: Long?, detachedTitle: String?, limit: Int): Flow<List<JournalListItem>>
+    @Query("""
+        SELECT l.recipeId, COALESCE(r.title,l.recipeTitle) AS title, COUNT(*) AS meals
+        FROM cook_logs l LEFT JOIN recipes r ON r.id=l.recipeId
+        WHERE :pattern='%' OR COALESCE(NULLIF(r.title,''),NULLIF(l.recipeTitle,''),'旧版料理记录') LIKE :pattern ESCAPE '\'
+        GROUP BY l.recipeId, COALESCE(r.title,l.recipeTitle)
+        ORDER BY MAX(l.cookedAt) DESC, MAX(l.id) DESC LIMIT :limit
+    """)
+    fun dishes(pattern: String, limit: Int): Flow<List<JournalDish>>
+    @Query("SELECT EXISTS(SELECT 1 FROM recipes WHERE id=:id AND trashedAt IS NULL AND isDraft=0)")
+    fun hasPublishedRecipe(id: Long): Flow<Boolean>
     @Query("SELECT * FROM cook_logs WHERE id=:id") suspend fun entry(id: Long): CookLogEntity?
     @Query("SELECT * FROM cook_logs WHERE id=:id") fun observeEntry(id: Long): Flow<CookLogEntity?>
     @Query("SELECT * FROM cook_logs WHERE sessionId=:id") suspend fun entryForSession(id: String): CookLogEntity?
@@ -15,11 +43,22 @@ interface JournalDao {
     fun latest(recipeId: Long): Flow<CookLogEntity?>
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertEntry(entry: CookLogEntity): Long
     @Query("UPDATE cook_logs SET note=:note,nextTime=:nextTime,photosJson=:photos WHERE id=:id")
-    suspend fun reflection(id: Long, note: String, nextTime: String, photos: String)
+    suspend fun reflection(id: Long, note: String, nextTime: String, photos: String): Int
     @Query("SELECT COUNT(*) FROM cook_logs WHERE source='USER'") fun personalCount(): Flow<Int>
     @Query("SELECT COUNT(*) FROM cook_logs WHERE source='LEGACY'") fun legacyCount(): Flow<Int>
 
     @Query("SELECT * FROM editor_drafts ORDER BY updatedAt DESC") fun drafts(): Flow<List<EditorDraftEntity>>
+    @Query("""
+        SELECT 'edit:' || d.key AS listKey, d.recipeId, d.title, d.updatedAt
+        FROM editor_drafts d LEFT JOIN recipes r ON r.id=d.recipeId
+        WHERE d.recipeId IS NULL OR (r.id IS NOT NULL AND r.trashedAt IS NULL)
+        UNION ALL
+        SELECT 'recipe:' || r.id, r.id, r.title, r.updatedAt FROM recipes r
+        WHERE r.isDraft=1 AND r.trashedAt IS NULL AND r.origin!='BUILTIN'
+          AND NOT EXISTS(SELECT 1 FROM editor_drafts d WHERE d.recipeId=r.id)
+        ORDER BY updatedAt DESC, listKey LIMIT :limit
+    """)
+    fun draftListings(limit: Int): Flow<List<DraftListing>>
     @Query("SELECT * FROM editor_drafts WHERE key=:key") suspend fun draft(key: String): EditorDraftEntity?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun saveDraft(draft: EditorDraftEntity)
     @Query("DELETE FROM editor_drafts WHERE key=:key") suspend fun deleteDraft(key: String)

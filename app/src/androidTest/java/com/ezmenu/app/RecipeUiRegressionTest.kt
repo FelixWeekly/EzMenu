@@ -57,6 +57,15 @@ class RecipeUiRegressionTest {
         compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    private fun awaitRecipeContent(): SemanticsNodeInteraction {
+        try {
+            compose.waitUntil(15_000) { compose.onAllNodesWithTag("recipe-content").fetchSemanticsNodes().isNotEmpty() }
+        } catch (timeout: ComposeTimeoutException) {
+            throw AssertionError(compose.onRoot().printToString(), timeout)
+        }
+        return compose.onNodeWithTag("recipe-content")
+    }
+
     private fun screenshot(name: String) {
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         File(app.cacheDir, "regression-$name.png").outputStream().use {
@@ -64,12 +73,14 @@ class RecipeUiRegressionTest {
         }
     }
 
-    private fun seed(empty: Boolean = false, origin: String = "USER"): Long = runBlocking {
+    private fun seed(empty: Boolean = false, origin: String = "USER", durations: List<Int> = emptyList()): Long = runBlocking {
         app.services.database.recipeDao().saveFullGraph(
             RecipeEntity(title = prefix + if(origin=="BUILTIN")"内置" else "", baseServings = 4, origin=origin),
             listOf(IngredientGroupEntity(recipeId = 0, name = "备料清单")),
             listOf(listOf(IngredientEntity(groupId = 0, recipeId = 0, name = "回归食材${prefix}鸡蛋", baseAmount = 600.0, unitLabel = "g"))),
-            if (empty) emptyList() else listOf(StepEntity(recipeId = 0, title = "炒熟", body = "均匀翻炒")), emptyList(),
+            if (empty) emptyList() else if (durations.isNotEmpty()) durations.map { seconds ->
+                StepEntity(recipeId = 0, title = "慢炖", body = "检查火候", timerSeconds = seconds)
+            } else listOf(StepEntity(recipeId = 0, title = "炒熟", body = "均匀翻炒")), emptyList(),
         )
     }
 
@@ -138,19 +149,160 @@ class RecipeUiRegressionTest {
         compose.onNodeWithTag("nav-discover").performClick()
         compose.onNodeWithText("搜索灵感食谱").performTextInput(keyword)
         Espresso.closeSoftKeyboard();awaitText(prefix+"内置")
+        compose.onNodeWithTag("pantry-input").assertDoesNotExist()
+        compose.onNodeWithContentDescription("清除搜索").performClick()
         compose.onNodeWithText("添加食材，如番茄、鸡蛋").performTextInput("鸡蛋")
         Espresso.closeSoftKeyboard();compose.onNodeWithContentDescription("添加食材").performClick()
         awaitText("鸡蛋");compose.onNodeWithText("鸡蛋").performClick()
         compose.waitUntil(15000){compose.onAllNodesWithText("鸡蛋").fetchSemanticsNodes().isEmpty()};screenshot("discovery")
     }
 
+    @Test fun preparationIsAWholeRowAndAbandonRequiresConfirmation() {
+        seed()
+        awaitText(prefix)
+        compose.onNodeWithText(prefix).performClick()
+        val ingredient = hasText("回归食材${prefix}鸡蛋") and isToggleable()
+        val detail = awaitRecipeContent()
+        detail.performScrollToNode(ingredient)
+        compose.onNode(ingredient).assertIsOff().performClick().assertIsOn()
+        detail.performScrollToNode(hasText("开始烹饪"))
+        compose.onNodeWithText("开始烹饪").performClick()
+        val cooking = compose.onNodeWithTag("cooking-content")
+        awaitText("完成烹饪")
+        cooking.performScrollToNode(hasText("查看备料清单"))
+        compose.onNodeWithText("查看备料清单").performClick()
+        cooking.performScrollToNode(ingredient)
+        compose.onNode(ingredient).assertIsOn()
+        Espresso.pressBack()
+        awaitText("继续烹饪")
+        detail.performScrollToNode(hasText("继续烹饪"))
+        compose.onNodeWithText("继续烹饪").performClick()
+        awaitText("完成烹饪")
+        cooking.performScrollToNode(hasText("放弃本次烹饪"))
+        compose.onNodeWithText("放弃本次烹饪").performClick()
+        compose.onNodeWithText("继续烹饪").performClick()
+        compose.onNodeWithText("放弃本次烹饪").performClick()
+        compose.onNodeWithText("确认放弃").performClick()
+        awaitText("食谱详情")
+        assertNull(runBlocking { app.services.cookingSessions.recoverCurrent() })
+    }
+
+    @Test fun timerShortcutKeepsSecondsAndHistoryUsesTheSameLabels() {
+        seed(durations = listOf(45, 75, 120))
+        compose.onNodeWithTag("library-grid").performScrollToNode(hasText(prefix))
+        compose.onNodeWithText(prefix).performClick()
+        val detail = awaitRecipeContent()
+        val labels = listOf("计时 · 45 秒", "计时 · 1 分 15 秒", "计时 · 2 分钟")
+        labels.forEach { label -> detail.performScrollToNode(hasText(label)); compose.onNodeWithText(label).assertExists() }
+        compose.onNodeWithText(labels[1]).performScrollTo().performClick()
+        awaitText("第 2 / 3 步")
+        val cooking = compose.onNodeWithTag("cooking-content")
+        cooking.performScrollToNode(hasText("暂停"))
+        compose.onNodeWithText("暂停").performClick()
+        awaitText("继续")
+        compose.onNodeWithText("继续").performClick()
+        awaitText("暂停")
+        compose.onNodeWithText("下一步").performClick()
+        awaitText("完成烹饪")
+        compose.onNodeWithText("完成烹饪").performClick()
+        awaitText("现在完成烹饪？")
+        compose.onNodeWithText("留在烹饪").performClick()
+        cooking.performScrollToNode(hasContentDescription("查看第 2 步"))
+        compose.onNodeWithContentDescription("查看第 2 步").performClick()
+        awaitText("第 2 / 3 步")
+        compose.onNodeWithText("下一步").performClick()
+        compose.onNodeWithText("完成烹饪").performClick()
+        compose.onNodeWithText("完成并记手记").performClick()
+        awaitText("料理手记")
+        val entry = compose.onNodeWithTag("journal-entry")
+        labels.forEach { label -> entry.performScrollToNode(hasText(label)); compose.onNodeWithText(label).assertExists() }
+    }
+
     @Test fun legacyRecipeWithoutStepsHasDisabledCookingAction() {
         seed(empty = true)
         compose.onAllNodes(hasSetTextAction()).onFirst().performTextReplacement(prefix)
         Espresso.closeSoftKeyboard()
-        awaitText(prefix)
-        compose.onNode(hasText(prefix) and !hasSetTextAction()).performClick()
-        awaitText("食谱详情")
-        compose.onNodeWithText("暂无烹饪步骤").performScrollTo().assertIsNotEnabled()
+        val result = hasText(prefix) and !hasSetTextAction()
+        compose.waitUntil(15_000) { compose.onAllNodes(result).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(result).performClick()
+        awaitRecipeContent().performScrollToNode(hasText("暂无烹饪步骤"))
+        compose.onNodeWithText("暂无烹饪步骤").assertIsNotEnabled()
+    }
+
+    @Test fun resumeShowsTheStepAndAnExpiredEarlierTimerCanBeReopened() {
+        val id = seed(durations = listOf(2, 60))
+        runBlocking {
+            val sessions = app.services.cookingSessions
+            val session = sessions.start(id, 3, startTimer = true)
+            sessions.step(session.id, 1)
+        }
+        awaitText("第 2 / 2 步 · 慢炖")
+        compose.onNodeWithText("继续下厨").performClick()
+        awaitText("第 2 / 2 步")
+        val cooking = compose.onNodeWithTag("cooking-content")
+        cooking.performScrollToNode(hasContentDescription("查看第 1 步"))
+        awaitText("计时已到")
+        compose.onNodeWithContentDescription("查看第 1 步").performClick()
+        awaitText("第 1 / 2 步")
+        cooking.performScrollToNode(hasText("重新计时"))
+        compose.onNodeWithText("重新计时").assertIsEnabled()
+    }
+
+    @Test fun journalKeepsEditsOnBackAndSharesTheLatestReflection() {
+        val recipeId = seed()
+        val dao = app.services.database.journalDao()
+        val id = runBlocking {
+            val graph = requireNotNull(app.services.database.recipeDao().getById(recipeId))
+            dao.insertEntry(CookLogEntity(recipeId = recipeId, cookedAt = System.currentTimeMillis(),
+                recipeTitle = prefix, snapshot = com.ezmenu.app.domain.model.RecipeSnapshot(graph, 2).encode(),
+                nextTime = "调整火候" + prefix))
+        }
+        compose.onNodeWithTag("nav-journal").performClick()
+        awaitText("搜索菜名、心得或下次调整")
+        val search = compose.onNodeWithTag("journal-search")
+        search.performTextInput("调整火候" + prefix)
+        search.performImeAction()
+        val card = hasTestTag("journal-card-$id")
+        val list = compose.onNodeWithTag("journal-list")
+        list.performScrollToNode(card)
+        compose.onNode(card).performClick()
+        val entry = compose.onNodeWithTag("journal-entry")
+        fun changeNote(note: String) {
+            compose.waitUntil(15000) { compose.onAllNodesWithTag("journal-entry").fetchSemanticsNodes().isNotEmpty() }
+            entry.performScrollToNode(hasTestTag("journal-note"))
+            compose.onNodeWithTag("journal-note").performTextReplacement(note)
+            Espresso.closeSoftKeyboard()
+        }
+        changeNote("调小火")
+        Espresso.pressBack()
+        awaitText("保存手记的修改？")
+        compose.onNodeWithText("继续编辑").performClick()
+        compose.onNodeWithTag("journal-note").assertTextContains("调小火")
+        compose.activityRule.scenario.recreate()
+        awaitText("料理手记")
+        compose.waitUntil(15000) { compose.onAllNodesWithTag("journal-entry").fetchSemanticsNodes().isNotEmpty() }
+        entry.performScrollToNode(hasTestTag("journal-note"))
+        compose.onNodeWithTag("journal-note").assertTextContains("调小火")
+        changeNote("锅盖留缝")
+        compose.onNodeWithContentDescription("分享").performClick()
+        awaitText("导出与分享")
+        assertEquals("锅盖留缝", runBlocking { dao.entry(id)!!.note })
+        Espresso.pressBack()
+        changeNote("只留一指宽")
+        compose.onNodeWithContentDescription("返回").performClick()
+        compose.onNodeWithText("保存并返回").performClick()
+        awaitText("只留一指宽")
+        list.performScrollToNode(card)
+        compose.onNode(card).performClick()
+        changeNote("放弃这次修改")
+        Espresso.pressBack()
+        compose.onNodeWithText("放弃修改").performClick()
+        awaitText("只留一指宽")
+        compose.onNode(card).performClick()
+        compose.waitUntil(15000) { compose.onAllNodesWithTag("journal-entry").fetchSemanticsNodes().isNotEmpty() }
+        entry.performScrollToNode(hasText("查看当前食谱"))
+        compose.onNodeWithText("查看当前食谱").performScrollTo().assertIsDisplayed().performClick()
+        awaitRecipeContent()
+        assertEquals("只留一指宽", runBlocking { dao.entry(id)!!.note })
     }
 }

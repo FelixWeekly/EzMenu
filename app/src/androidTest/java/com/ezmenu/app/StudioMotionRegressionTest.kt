@@ -41,6 +41,9 @@ class StudioMotionRegressionTest {
         app.services.database.recipeDao().deleteRecipe(id)
     }
     private fun waitText(value: String){compose.waitUntil(20000){compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty()}}
+    private fun waitAction(label: String) {
+        compose.waitUntil(20000) { compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty() }
+    }
     private fun exercise(scale: Float){
         shell("settings put global animator_duration_scale "+scale)
         compose.activityRule.scenario.recreate()
@@ -48,10 +51,13 @@ class StudioMotionRegressionTest {
         compose.onNodeWithTag("brand-name").assertTextEquals("旬食")
         compose.onNodeWithTag("library-grid").performScrollToNode(hasText(title))
         compose.onNodeWithText(title).performClick();waitText("食谱详情")
+        waitAction("收藏")
         compose.onNodeWithContentDescription("收藏").performClick()
-        compose.waitUntil(10000){runBlocking{app.services.database.recipeDao().getById(id)!!.recipe.isFavorite}}
+        waitAction("取消收藏")
+        Assert.assertTrue(runBlocking { app.services.database.recipeDao().getById(id)!!.recipe.isFavorite })
         compose.onNodeWithContentDescription("取消收藏").performClick()
-        compose.waitUntil(10000){runBlocking{!app.services.database.recipeDao().getById(id)!!.recipe.isFavorite}}
+        waitAction("收藏")
+        Assert.assertFalse(runBlocking { app.services.database.recipeDao().getById(id)!!.recipe.isFavorite })
         compose.onNodeWithContentDescription("编辑").performClick();waitText("修改食谱")
         compose.onNodeWithTag("editor-list").performScrollToNode(hasTestTag("recipe-title"))
         compose.onNodeWithTag("recipe-title").performTextReplacement(title+"已改")

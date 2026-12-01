@@ -40,8 +40,17 @@ import kotlinx.coroutines.flow.first
     var discard by remember{mutableStateOf(false)};var timerStep by remember{mutableStateOf<Long?>(null)}
     var timerText by remember{mutableStateOf("")};var batchPreview by remember{mutableStateOf<List<EditableIngredient>?>(null)}
     val large=LocalDensity.current.fontScale>1.3f
-    val enabled=!state.loading&&!state.isSaving&&state.loadError==null&&!importBusy
-    val back: ()->Unit={scope.launch{viewModel.flushDraft();onBack()}}
+    var leaving by remember { mutableStateOf(false) }
+    val enabled=!state.loading&&!state.isSaving&&state.loadError==null&&!importBusy&&!leaving
+    fun leave(destination: () -> Unit) {
+        if (leaving || importBusy || state.isSaving) return
+        leaving = true
+        scope.launch {
+            try { if (viewModel.flushDraft()) destination() }
+            finally { leaving = false }
+        }
+    }
+    val back: ()->Unit={ leave(onBack) }
     BackHandler(onBack=back)
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri->if(uri!=null)scope.launch{importBusy=true;try{
         val ref=ImageStorage.copyIntoAppStorage(context,uri)
@@ -53,7 +62,7 @@ import kotlinx.coroutines.flow.first
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { viewModel.onExitHandled();feedback(if(result.isDraft)"草稿已暂存"else"食谱已保存");onSaved(result) }
     }}
     Column(modifier.fillMaxSize().imePadding()){
-        StudioTopBar(if(state.isPublished)"修改食谱" else "新建食谱",back,actions={TextButton(onOpenDrafts){Text("草稿箱")}})
+        StudioTopBar(if(state.isPublished)"修改食谱" else "新建食谱",back,actions={TextButton({leave(onOpenDrafts)}, enabled=enabled){Text("草稿箱")}})
         LazyColumn(Modifier.weight(1f).testTag("editor-list"),contentPadding=PaddingValues(StudioMargin),verticalArrangement=Arrangement.spacedBy(18.dp)){
             
             state.loadError?.let{item{Text(it,color=MaterialTheme.colorScheme.error)}}
@@ -117,15 +126,20 @@ import kotlinx.coroutines.flow.first
                 }
             }}
             item{OutlinedButton(viewModel::onAddStep,Modifier.fillMaxWidth()){Text("＋ 添加步骤")}}
-            state.toast?.let{item{Text(it,color=MaterialTheme.colorScheme.primary)}}
-            item{TextButton({discard=true}){Text("放弃编辑")}}
+            item{TextButton({discard=true}){Text("放弃编辑", color = MaterialTheme.colorScheme.error)}}
         }
+        state.toast?.let { Text(it, Modifier.padding(horizontal = StudioMargin), style = MaterialTheme.typography.bodySmall) }
         Row(Modifier.fillMaxWidth().padding(horizontal=StudioMargin,vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
             if(!state.isPublished)OutlinedButton(viewModel::onSaveDraft,Modifier.weight(1f),enabled=enabled){Text("暂存草稿")}
             Button(viewModel::onPublish,Modifier.weight(1f),enabled=enabled){AnimatedContent(state.isSaving,label="save-state"){saving->Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){if(saving)CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp,color=MaterialTheme.colorScheme.onPrimary);Text(if(saving)"正在保存…" else if(state.isPublished)"保存修改" else "收录食谱")}}}
         }
     }
-    if(discard)AlertDialog(onDismissRequest={discard=false},title={Text("放弃这次编辑？")},text={Text("正式食谱不受影响，未保存的编辑草稿将被移除。")},confirmButton={TextButton({scope.launch{viewModel.discardDraft();onBack()}}){Text("放弃编辑")}},dismissButton={TextButton({discard=false}){Text("继续编写")}})
+    if(discard)AlertDialog(onDismissRequest={discard=false},title={Text("放弃这次编辑？")},text={Text("未保存的编辑草稿将被移除。")},confirmButton={TextButton({
+        if (!leaving) { leaving = true; scope.launch {
+            try { discard = false; if (viewModel.discardDraft()) onBack() }
+            finally { leaving = false }
+        } }
+    }){Text("放弃编辑")}},dismissButton={TextButton({discard=false}){Text("继续编写")}})
     timerStep?.let{id->AlertDialog(onDismissRequest={timerStep=null},title={Text("本步计时")},text={EditorField(timerText,{timerText=it},label={Text("秒数，1–86400；留空移除")})},confirmButton={TextButton({viewModel.onSetStepTimer(id,timerText.toIntOrNull());timerStep=null},enabled=timerText.isBlank()||(timerText.toIntOrNull()?:0) in 1..86400){Text("确定")}},dismissButton={TextButton({timerStep=null}){Text("取消")}})}
     if(state.batchSheetVisible)AlertDialog(onDismissRequest={viewModel.onCloseBatchSheet();batchPreview=null},title={Text("批量录入")},text={
         val preview=batchPreview

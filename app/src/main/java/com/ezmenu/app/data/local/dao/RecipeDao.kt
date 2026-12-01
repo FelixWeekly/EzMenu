@@ -41,8 +41,12 @@ interface RecipeDao {
     @Query("SELECT * FROM recipes WHERE sourceKey=:key LIMIT 1") suspend fun findSource(key: String): RecipeEntity?
     @Query("UPDATE recipes SET trashedAt=:time WHERE id=:id AND origin!='BUILTIN'") suspend fun trash(id: Long, time: Long?)
     @Query("UPDATE cook_logs SET recipeId=NULL WHERE recipeId=:id") suspend fun detachLogs(id: Long)
-    @Query("SELECT r.id AS recipeId,i.name FROM recipes r JOIN ingredients i ON i.recipeId=r.id WHERE r.isDraft=0 AND r.trashedAt IS NULL")
+    @Query("SELECT r.id AS recipeId,i.name FROM recipes r JOIN ingredients i ON i.recipeId=r.id WHERE r.isDraft=0 AND r.trashedAt IS NULL ORDER BY r.id, i.groupId, i.sortOrder, i.id")
     fun recommendationIngredients(): Flow<List<RecommendationIngredient>>
+
+    @Query("SELECT id, title, coverImageRef, cookTimeMinutes FROM recipes WHERE id IN (:ids) AND isDraft=0 AND trashedAt IS NULL")
+    fun recommendationCards(ids: List<Long>): Flow<List<RecommendationCard>>
+
     @Query("SELECT DISTINCT category FROM recipes WHERE isDraft=0 AND trashedAt IS NULL AND origin!='BUILTIN' ORDER BY category")
     fun categories(): Flow<List<String>>
 
@@ -202,6 +206,7 @@ interface RecipeDao {
         steps: List<StepEntity>,
         tags: List<TagTriple>,
         editMetadata: Boolean = false,
+        editorDraftKey: String? = null,
     ): Long {
         val current = if (recipe.id == 0L) null else
             requireNotNull(getById(recipe.id)) { "菜谱已被删除，请返回后重试" }
@@ -219,8 +224,13 @@ interface RecipeDao {
         val keptTags = if (editMetadata) tags else current?.orderedTags?.map {
             TagTriple(it.name, com.ezmenu.app.data.local.entity.TagKind.valueOf(it.kind))
         } ?: tags
-        return saveFullGraph(merged, groups, ingredientsByGroup, steps, keptTags)
+        val id = saveFullGraph(merged, groups, ingredientsByGroup, steps, keptTags)
+        if (editorDraftKey != null) clearEditorDraft(editorDraftKey)
+        return id
     }
+
+    @Query("DELETE FROM editor_drafts WHERE key=:key")
+    suspend fun clearEditorDraft(key: String)
 
     /** 完成一次烹饪：次数 +1 并留下一条记录。 */
     @Transaction
@@ -301,5 +311,7 @@ interface RecipeDao {
 
 /** 保存菜谱时用的标签三元组（名字 + 调性 + 顺序由调用方列表决定）。 */
 data class TagTriple(val name: String, val kind: com.ezmenu.app.data.local.entity.TagKind)
+
+data class RecommendationCard(val id: Long, val title: String, val coverImageRef: String?, val cookTimeMinutes: Int)
 
 data class RecommendationIngredient(val recipeId: Long, val name: String)

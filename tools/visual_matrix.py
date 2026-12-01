@@ -1,7 +1,29 @@
 """Run real installed-app visual checks; always restore device display preferences."""
-import argparse, json, pathlib, subprocess, time, shutil, os
-p=argparse.ArgumentParser();p.add_argument('--adb',default=shutil.which('adb') or 'adb');p.add_argument('--serial',default='emulator-5554');p.add_argument('--output',default='shots/v2/matrix');a=p.parse_args()
-out=pathlib.Path(a.output);out.mkdir(parents=True,exist_ok=True)
+import argparse, json, pathlib, subprocess, time, shutil, struct
+p = argparse.ArgumentParser()
+p.add_argument('--adb', default=shutil.which('adb') or 'adb')
+p.add_argument('--serial', default='emulator-5554')
+p.add_argument('--output')
+scenario = p.add_mutually_exclusive_group()
+scenario.add_argument('--pantry', action='store_true', help='Exercise ingredient input, recommendations and expanded lists')
+scenario.add_argument('--journeys', action='store_true', help='Exercise cooking resumption, other timers, journal filtering and unsaved edits')
+a = p.parse_args()
+if a.journeys:
+ test = 'StudioVisualRegressionTest#resumeCookFindAReflectionAndLeaveWithChanges'
+ argument = 'journeyName'
+ prefix = 'journey'
+ chapters = ['resume','other-timer','dish-filter','journal-results','leave']
+elif a.pantry:
+ test = 'PantryUiRegressionTest#pasteExpandChangeGroupAndReturnFromDetail'
+ argument = 'pantryShot'
+ prefix = 'pantry'
+ chapters = ['input', 'ready', 'expanded']
+else:
+ test = 'StudioVisualRegressionTest#visualChaptersAndSharePreviewRemainUsable'
+ argument = 'visualName'
+ prefix = 'studio'
+ chapters = ['library','detail','preparation','editor','cooking','inspiration','journal','entry','share','profile','settings']
+out=pathlib.Path(a.output or ('shots/journeys' if a.journeys else 'shots/pantry' if a.pantry else 'shots/v2/matrix'));out.mkdir(parents=True,exist_ok=True)
 base=[a.adb,'-s',a.serial]
 def adb(*args,**kw):return subprocess.run(base+list(args),capture_output=True,**kw)
 def text(*args):
@@ -12,15 +34,31 @@ try:
  for width,height,scale in [(360,720,1),(412,824,1),(840,600,1),(360,720,2)]:
   for theme in ['light','dark']:
    name=str(width)+'-'+theme+'-font'+str(scale)
-   text('shell','wm','size',str(width*3)+'x'+str(height*3));text('shell','wm','density','480');text('shell','settings','put','system','font_scale',str(scale))
+   # API 26 limits the override size on a phone AVD. Use 2x for the wide window.
+   pixels_per_dp = 2 if width >= 840 else 3
+   text('shell','wm','size',f'{width*pixels_per_dp}x{height*pixels_per_dp}');text('shell','wm','density',str(160*pixels_per_dp));text('shell','settings','put','system','font_scale',str(scale))
    time.sleep(1)
-   r=adb('shell','am','instrument','-w','-e','class','com.ezmenu.app.StudioVisualRegressionTest#visualChaptersAndSharePreviewRemainUsable','-e','theme',theme,'-e','visualName',name,'com.ezmenu.app.test/androidx.test.runner.AndroidJUnitRunner',timeout=180)
+   r=adb('shell','am','instrument','-w','-e','class','com.ezmenu.app.'+test,'-e','theme',theme,'-e',argument,name,'com.ezmenu.app.test/androidx.test.runner.AndroidJUnitRunner',timeout=180)
    log=r.stdout.decode('utf-8',errors='replace');(out/(name+'.txt')).write_text(log,encoding='utf-8')
    ok=r.returncode==0 and 'OK (1 test)' in log
-   results.append({'configuration':name,'passed':ok});print(name,ok,flush=True)
-   for chapter in ['library','detail','editor','cooking','inspiration','journal','entry','share','profile','settings']:
-    shot=adb('exec-out','run-as','com.ezmenu.app','cat','cache/studio-'+name+'-'+chapter+'.png')
-    if shot.stdout.startswith(b'\x89PNG'):(out/(name+'-'+chapter+'.png')).write_bytes(shot.stdout)
+   missing=[]
+   wrong_size={}
+   if ok:
+    for chapter in chapters:
+     shot=adb('exec-out','run-as','com.ezmenu.app','cat',f'cache/{prefix}-{name}-{chapter}.png')
+     if shot.returncode==0 and shot.stdout.startswith(b'\x89PNG'):
+      image_width,image_height=struct.unpack('>II',shot.stdout[16:24])
+      expected_widths={width*pixels_per_dp}
+      if a.journeys and chapter in ('dish-filter','leave'):
+       # System screenshots include dialog windows and can use the physical panel size.
+       expected_widths.add(int(size.splitlines()[0].split(':')[-1].strip().split('x')[0]))
+      if image_width not in expected_widths:
+       wrong_size[chapter]=[image_width,image_height]
+      (out/(name+'-'+chapter+'.png')).write_bytes(shot.stdout)
+     else:
+      missing.append(chapter)
+   ok=ok and not missing and not wrong_size
+   results.append({'configuration':name,'passed':ok,'missingScreenshots':missing,'unexpectedDimensions':wrong_size});print(name,ok,flush=True)
    if not ok:print(log,flush=True)
 finally:
  oldsize=size.split('Override size: ')[-1] if 'Override size:' in size else 'reset'

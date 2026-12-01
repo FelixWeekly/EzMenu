@@ -54,6 +54,30 @@ class StudioDataRegressionTest {
         assertEquals(1,ids.distinct().size);assertEquals(1,db.journalDao().personalCount().first())
         assertEquals(1,db.recipeDao().getById(id)!!.recipe.cookCount)
     }
+
+    @Test fun journalSearchIncludesHistoryAndSearchesBeforePaging(): Unit = runBlocking {
+        val id = recipe()
+        val repository = JournalRepository(db.journalDao())
+        val oldTitle = "去年冬天的炖菜"
+        val entry = db.journalDao().insertEntry(CookLogEntity(recipeId = id, cookedAt = 1, recipeTitle = oldTitle,
+            note = "盐减 10%", nextTime = "小火_慢炖"))
+        repeat(65) { db.journalDao().insertEntry(CookLogEntity(recipeId = id, cookedAt = 10L + it, recipeTitle = "新的名字")) }
+        val legacy = db.journalDao().insertEntry(CookLogEntity(recipeId = null, cookedAt = 0, source = "LEGACY"))
+        for (query in listOf(oldTitle, "10%", "_慢炖")) {
+            assertEquals(listOf(entry), repository.search(query, null, null, 1).first().map { it.id })
+        }
+        assertEquals(66, repository.dishes("手记回归", 2).first().single().meals)
+        assertEquals(legacy, repository.search("旧版料理记录", null, "", 2).first().single().id)
+        assertTrue(repository.hasPublishedRecipe(id).first())
+        db.recipeDao().trash(id, 20)
+        assertFalse(repository.hasPublishedRecipe(id).first())
+        assertEquals(66, repository.search("", id, null, 80).first().size)
+        db.recipeDao().permanentlyDelete(id)
+        val detached = repository.dishes(oldTitle, 1).first().single()
+        assertNull(detached.recipeId)
+        assertEquals(entry, repository.search("", null, detached.title, 2).first().single().id)
+        assertTrue(runCatching { repository.saveReflection(-1L, "不存在", "", emptyList()) }.isFailure)
+    }
     @Test fun independentStepTimersPersistAcrossNavigationAndProcessRecreation(): Unit=runBlocking {
         val clock=Clock();val repo=CookingSessionRepository(db,clock);val session=repo.start(recipe(),2)
         repo.changeTimer(session.id,0,"toggle");clock.elapsed+=5000
@@ -72,6 +96,33 @@ class StudioDataRegressionTest {
         assertEquals(session.id,repo.start(copy,4).id)
         try{repo.start(recipe(),2);fail("must reject concurrent dishes")}catch(expected:ExistingCookingSession){assertEquals(session.id,expected.session.id)}
     }
+    @Test fun collectedIngredientsAndTimersSurviveRepeatedStarts(): Unit = runBlocking {
+        val original = recipe("BUILTIN")
+        val originalItem = db.recipeDao().getById(original)!!.ingredients.single().id
+        val clock = Clock()
+        val sessions = CookingSessionRepository(db, clock)
+        val session = sessions.start(original, 5, 1, setOf(originalItem), startTimer = true)
+        val copiedItem = RecipeSnapshot.decode(session.snapshot).graph.ingredients.single().id
+        assertNotEquals(originalItem, copiedItem)
+        assertEquals(setOf(copiedItem), session.preparedIds())
+        val before = db.journalDao().timers(session.id).single { it.stepIndex == 1 }
+        val resumed = CookingSessionRepository(db, clock).start(original, 2, 0, startTimer = true)
+        assertEquals(session.id, resumed.id)
+        assertEquals(5, resumed.servings)
+        assertEquals(1, resumed.stepIndex)
+        assertEquals(setOf(copiedItem), resumed.preparedIds())
+        assertEquals(before, db.journalDao().timers(session.id).single { it.stepIndex == 1 })
+        assertEquals("RUNNING", before.state)
+        sessions.toggleIngredient(session.id, copiedItem)
+        assertTrue(sessions.recoverCurrent()!!.preparedIds().isEmpty())
+        clock.boot++
+        assertEquals("INTERRUPTED", sessions.recoverCurrent()!!.status)
+        sessions.confirmResume(session.id)
+        sessions.abandon(session.id)
+        assertNull(sessions.recoverCurrent())
+        assertEquals(0, db.journalDao().personalCount().first())
+    }
+
     @Test fun freshCatalogNeverInventsPersonalActivity(): Unit=runBlocking {
         DatabaseSeeder.seed(context,db);DatabaseSeeder.seed(context,db)
         assertEquals(16,db.recipeDao().browse("%",2,limit=100).first().size)
@@ -85,6 +136,43 @@ class StudioDataRegressionTest {
         assertEquals("手记回归炖菜",db.recipeDao().getById(id)!!.recipe.title)
         first.viewModelScope.cancel();val second=editor();withTimeout(10000){second.uiState.first{it.title=="草稿中的新标题"}}
         second.discardDraft();assertNull(db.journalDao().draft("recipe:"+id));assertEquals("手记回归炖菜",db.recipeDao().getById(id)!!.recipe.title)
+    }
+    @Test fun editorOnlyKeepsChangesAndPublishesWithItsDraftRemoval(): Unit = runBlocking {
+        val id = recipe()
+        val settings = (context as EzMenuApplication).services.settingsRepository
+        val repo = RecipeRepository(db.recipeDao(), db.journalDao())
+        val new = RecipeEditorViewModel(repo, SavedStateHandle(), settings).also { models += it }
+        val editing = RecipeEditorViewModel(repo, SavedStateHandle(mapOf(Routes.ARG_RECIPE_ID to id)), settings).also { models += it }
+        withTimeout(10000) { new.uiState.first { !it.loading }; editing.uiState.first { !it.loading } }
+        assertTrue(new.flushDraft())
+        assertTrue(editing.flushDraft())
+        assertTrue(db.journalDao().drafts().first().isEmpty())
+        assertTrue(db.journalDao().draftListings(40).first().isEmpty())
+        val title = editing.uiState.value.title
+        editing.onTitleChange("改了一次")
+        assertTrue(editing.flushDraft())
+        assertEquals("改了一次", db.journalDao().draftListings(1).first().single().title)
+        val storedRecipe = db.recipeDao().getById(id)!!.recipe
+        db.recipeDao().updateRecipe(storedRecipe.copy(isDraft = true))
+        assertEquals(listOf("改了一次"), db.journalDao().draftListings(40).first().map { it.title })
+        db.recipeDao().updateRecipe(storedRecipe)
+        editing.onTitleChange(title)
+        assertTrue(editing.flushDraft())
+        assertNull(db.journalDao().draft("recipe:$id"))
+
+        editing.onTitleChange("最终版本")
+        assertTrue(editing.flushDraft())
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("CREATE TRIGGER fail_draft_delete BEFORE DELETE ON editor_drafts BEGIN SELECT RAISE(ABORT, 'simulated storage failure'); END")
+        editing.onPublish()
+        withTimeout(10000) { editing.uiState.first { it.toast == "保存失败，请重试" } }
+        assertEquals(title, db.recipeDao().getById(id)!!.recipe.title)
+        assertNotNull(db.journalDao().draft("recipe:$id"))
+        sql.execSQL("DROP TRIGGER fail_draft_delete")
+        editing.onPublish()
+        withTimeout(10000) { editing.uiState.first { it.savedAndExit } }
+        assertEquals("最终版本", db.recipeDao().getById(id)!!.recipe.title)
+        assertNull(db.journalDao().draft("recipe:$id"))
     }
     @Test fun backupRoundTripAndCorruptionPreserveCurrentData(): Unit=runBlocking {
         val temp=File(context.cacheDir,"archive-test-"+UUID.randomUUID()).also{it.mkdirs()}
@@ -101,6 +189,35 @@ class StudioDataRegressionTest {
             assertArrayEquals(byteArrayOf(1,2,3),photo.readBytes())
         }finally{settings.importSettings(original);temp.deleteRecursively()}
     }
+    @Test fun pantryEditsAndBackupPreserveNamesAndStaplePreference(): Unit = runBlocking {
+        val temp = File(context.cacheDir, "pantry-" + UUID.randomUUID()).also { it.mkdirs() }
+        val isolated = object : ContextWrapper(context) { override fun getFilesDir() = File(temp, "files").also { it.mkdirs() } }
+        val settings = (context as EzMenuApplication).services.settingsRepository
+        val before = settings.exportSettings()
+        try {
+            settings.importSettings(JSONObject().put("leftovers", JSONArray(listOf("西红柿")).toString()))
+            assertFalse(settings.pantrySelection.first().includeStaples)
+            coroutineScope {
+                launch { settings.addLeftovers(listOf("鸡蛋")) }
+                launch { settings.addLeftovers(listOf("番茄", "豆腐")) }
+                launch { settings.removeLeftover("西红柿") }
+            }
+            val names = settings.pantrySelection.first().names
+            assertTrue("鸡蛋" in names && "豆腐" in names && "西红柿" !in names)
+            settings.setIncludeStaples(true)
+            val expected = settings.pantrySelection.first()
+            val archive = ArchiveRepository(isolated, db, settings)
+            val file = archive.export(File(temp, "pantry.ezmenu"))
+            settings.setLeftovers(emptyList())
+            settings.setIncludeStaples(false)
+            archive.restore(file)
+            assertEquals(expected, SettingsRepository(context).pantrySelection.first())
+        } finally {
+            settings.importSettings(before)
+            temp.deleteRecursively()
+        }
+    }
+
     @Test fun versionOneMigrationPreservesEveryOldRecord(): Unit=runBlocking {
         val name="migration-"+UUID.randomUUID()+".db"
         val old=context.openOrCreateDatabase(name,0,null)

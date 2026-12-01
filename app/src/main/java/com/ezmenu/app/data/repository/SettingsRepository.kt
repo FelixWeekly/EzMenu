@@ -1,5 +1,7 @@
 package com.ezmenu.app.data.repository
 
+import com.ezmenu.app.domain.IngredientRecommendations
+import kotlinx.coroutines.flow.distinctUntilChanged
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -11,6 +13,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
+
+data class PantrySelection(val names: List<String>, val includeStaples: Boolean)
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "ezmenu_settings")
 
@@ -26,6 +30,7 @@ class SettingsRepository(private val context: Context) {
     private object Keys {
         val THEME = stringPreferencesKey("theme")
         val NICKNAME = stringPreferencesKey("nickname")
+        val INCLUDE_STAPLES = booleanPreferencesKey("include_staples")
         val LEFTOVERS = stringPreferencesKey("leftovers")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val GESTURE_SENSITIVITY = stringPreferencesKey("gesture_sensitivity")
@@ -36,9 +41,24 @@ class SettingsRepository(private val context: Context) {
 
     val theme = context.dataStore.data.map { it[Keys.THEME] ?: "system" }
     val nickname = context.dataStore.data.map { it[Keys.NICKNAME] ?: "我的厨房" }
-    val leftovers = context.dataStore.data.map { JournalRepository.photos(it[Keys.LEFTOVERS] ?: "[]") }
+    private fun names(prefs: Preferences) =
+        IngredientRecommendations.distinctNames(JournalRepository.photos(prefs[Keys.LEFTOVERS] ?: "[]"))
+
+    val pantrySelection = context.dataStore.data.map {
+        PantrySelection(names(it), it[Keys.INCLUDE_STAPLES] ?: false)
+    }.distinctUntilChanged()
+
+    suspend fun addLeftovers(items: List<String>) = context.dataStore.edit { prefs ->
+        prefs[Keys.LEFTOVERS] = org.json.JSONArray(IngredientRecommendations.distinctNames(names(prefs) + items)).toString()
+    }
+    suspend fun removeLeftover(item: String) = context.dataStore.edit { prefs ->
+        prefs[Keys.LEFTOVERS] = org.json.JSONArray(names(prefs) - item).toString()
+    }
+    suspend fun setIncludeStaples(value: Boolean) = context.dataStore.edit { it[Keys.INCLUDE_STAPLES] = value }
+
     suspend fun setTheme(value: String) = context.dataStore.edit { it[Keys.THEME] = value }
     suspend fun setNickname(value: String) = context.dataStore.edit { it[Keys.NICKNAME] = value.trim().ifBlank { "我的厨房" } }
+    val leftovers = pantrySelection.map { it.names }.distinctUntilChanged()
     suspend fun setLeftovers(value: List<String>) = context.dataStore.edit { it[Keys.LEFTOVERS] = org.json.JSONArray(value).toString() }
     suspend fun exportSettings(): org.json.JSONObject {
         val p = context.dataStore.data.first()

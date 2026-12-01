@@ -10,6 +10,8 @@ import com.ezmenu.app.domain.TimerClock
 import com.ezmenu.app.domain.TimerMath
 import com.ezmenu.app.domain.model.RecipeSnapshot
 import com.ezmenu.app.util.CookingAlarms
+import com.ezmenu.app.data.local.relation.RecipeWithDetails
+import org.json.JSONArray
 import java.util.UUID
 
 class ExistingCookingSession(val session: CookingSession) : IllegalStateException("已有进行中的烹饪，请先继续或结束它")
@@ -26,23 +28,73 @@ class CookingSessionRepository(
     fun remaining(timer: CookingTimer): Long = TimerMath.remaining(timer.remainingMillis,
         timer.deadlineElapsed,clock.elapsedMillis(),timer.state=="RUNNING" && timer.bootCount==clock.bootCount())
 
-    suspend fun start(recipeId: Long, servings: Int, startStep: Int = 0): CookingSession = db.withTransaction {
-        val active = dao.active()
-        if (active != null) {
-            if (active.recipeId == recipeId) return@withTransaction recover(active)
-            throw ExistingCookingSession(active)
+    suspend fun start(
+        recipeId: Long,
+        servings: Int,
+        startStep: Int = 0,
+        checkedIds: Set<Long> = emptySet(),
+        startTimer: Boolean = false,
+    ): CookingSession {
+        var alarm: CookingTimer? = null
+        val result = db.withTransaction {
+            val active = dao.active()
+            if (active?.recipeId == recipeId) return@withTransaction recover(active)
+            val recipes = db.recipeDao()
+            val source = requireNotNull(recipes.getById(recipeId)) { "菜谱不存在" }
+            val targetId = if (source.recipe.origin == "BUILTIN") recipes.collectBuiltin(recipeId) else recipeId
+            active?.let { existing ->
+                if (existing.recipeId != targetId) throw ExistingCookingSession(existing)
+                return@withTransaction recover(existing)
+            }
+            val graph = if (recipeId == targetId) source else requireNotNull(recipes.getById(targetId))
+            require(graph.recipe.trashedAt == null) { "菜谱已在回收站" }
+            require(graph.steps.isNotEmpty()) { "没有可引导的步骤" }
+            val prepared = if (targetId == recipeId) {
+                graph.ingredients.map { it.id }.filter { it in checkedIds }
+            } else {
+                copiedIngredientIds(source, graph, checkedIds)
+            }
+            val snapshot = RecipeSnapshot(graph, servings.coerceIn(1, 10))
+            val steps = graph.orderedSteps
+            val selectedIndex = if (startTimer && source !== graph) {
+                val original = source.orderedSteps[startStep]
+                fun matches(step: StepEntity) = step.title == original.title && step.body == original.body && step.timerSeconds == original.timerSeconds
+                val occurrence = source.orderedSteps.take(startStep).count(::matches)
+                steps.indices.filter { matches(steps[it]) }.getOrNull(occurrence)
+                    ?: error("个人副本的步骤已修改，请从副本开始计时")
+            } else startStep.coerceIn(0, steps.lastIndex)
+            val session = CookingSession(
+                UUID.randomUUID().toString(), targetId, snapshot.encode(), snapshot.servings,
+                selectedIndex, checkedJson = JSONArray(prepared).toString(),
+                startedAt = clock.wallMillis(), bootCount = clock.bootCount(),
+            )
+            dao.saveSession(session)
+            steps.forEachIndexed { index, step ->
+                val seconds = step.timerSeconds ?: return@forEachIndexed
+                if (seconds > 0) {
+                    val timer = CookingTimer(session.id, index, seconds, seconds * 1000L, bootCount = session.bootCount)
+                    val initial = if (startTimer && index == selectedIndex) {
+                        timer.copy(state = "RUNNING", deadlineElapsed = clock.elapsedMillis() + timer.remainingMillis)
+                            .also { alarm = it }
+                    } else timer
+                    dao.saveTimer(initial)
+                }
+            }
+            session
         }
-        val graph = requireNotNull(db.recipeDao().getById(recipeId)) { "菜谱不存在" }
-        require(graph.recipe.trashedAt == null) { "菜谱已在回收站" }
-        require(graph.steps.isNotEmpty()) { "没有可引导的步骤" }
-        val snapshot = RecipeSnapshot(graph,servings.coerceIn(1,10))
-        val session = CookingSession(UUID.randomUUID().toString(),recipeId,snapshot.encode(),snapshot.servings,
-            startStep.coerceIn(0,graph.steps.lastIndex),startedAt=clock.wallMillis(),bootCount=clock.bootCount())
-        dao.saveSession(session)
-        graph.orderedSteps.forEachIndexed { index, step -> step.timerSeconds?.takeIf { it>0 }?.let {
-            dao.saveTimer(CookingTimer(session.id,index,it,it*1000L,bootCount=clock.bootCount()))
-        } }
-        session
+        alarm?.let { alarms?.schedule(it) }
+        return result
+    }
+
+    private fun copiedIngredientIds(source: RecipeWithDetails, copy: RecipeWithDetails, checked: Set<Long>): List<Long> {
+        // Copies have new database IDs. Match within a named group, preserving duplicate occurrences.
+        fun ingredientsByName(graph: RecipeWithDetails) = graph.orderedGroups.flatMap { (group, items) ->
+            items.map { (group.name to it.name) to it.id }
+        }.groupBy({ it.first }, { it.second })
+        val copied = ingredientsByName(copy)
+        return ingredientsByName(source).flatMap { (key, ids) ->
+            ids.zip(copied[key].orEmpty()).mapNotNull { (old, new) -> new.takeIf { old in checked } }
+        }
     }
     suspend fun recoverCurrent(): CookingSession? = dao.active()?.let { recover(it) }
     private suspend fun recover(s: CookingSession): CookingSession {
@@ -57,7 +109,13 @@ class CookingSessionRepository(
         val s = requireNotNull(dao.session(id)); val count=RecipeSnapshot.decode(s.snapshot).graph.steps.size
         dao.setStep(id,index.coerceIn(0,(count-1).coerceAtLeast(0)))
     }
-    suspend fun checked(id: String, checked: Set<Long>) = dao.setChecked(id,org.json.JSONArray(checked.toList()).toString())
+    suspend fun toggleIngredient(id: String, ingredientId: Long) = db.withTransaction {
+        val session = dao.session(id) ?: return@withTransaction
+        if (session.status != "ACTIVE") return@withTransaction
+        val checked = session.preparedIds().toMutableSet()
+        if (!checked.add(ingredientId)) checked.remove(ingredientId)
+        dao.setChecked(id, JSONArray(checked.toList()).toString())
+    }
     suspend fun changeTimer(id: String, index: Int, action: String) {
         val updated = db.withTransaction {
             val session = requireNotNull(dao.session(id))
@@ -68,7 +126,7 @@ class CookingSessionRepository(
                 "toggle" -> if(old.state=="RUNNING") old.copy(remainingMillis=left,deadlineElapsed=null,state="PAUSED")
                     else { val n=left.takeIf { it>0 } ?: old.durationSeconds*1000L
                         old.copy(remainingMillis=n,deadlineElapsed=clock.elapsedMillis()+n,state="RUNNING",bootCount=clock.bootCount()) }
-                "add" -> old.copy(durationSeconds=old.durationSeconds+30,remainingMillis=left+30000,
+                "add" -> old.copy(state=if(old.state=="DONE") "PAUSED" else old.state, durationSeconds=old.durationSeconds+30,remainingMillis=left+30000,
                     deadlineElapsed=if(old.state=="RUNNING") clock.elapsedMillis()+left+30000 else null)
                 "reset" -> old.copy(remainingMillis=old.durationSeconds*1000L,deadlineElapsed=null,state="PAUSED")
                 else -> old
@@ -78,10 +136,12 @@ class CookingSessionRepository(
         updated?.let { alarms?.schedule(it) }
     }
     suspend fun finishDueTimers() {
-        dao.runningTimers().filter { it.bootCount==clock.bootCount() && remaining(it)==0L }.forEach {
-            dao.saveTimer(it.copy(state="DONE",remainingMillis=0,deadlineElapsed=null))
-            alarms?.notifyDone(it)
+        val finished = db.withTransaction {
+            dao.runningTimers().filter { it.bootCount == clock.bootCount() && remaining(it) == 0L }.onEach {
+                dao.saveTimer(it.copy(state = "DONE", remainingMillis = 0, deadlineElapsed = null))
+            }
         }
+        finished.forEach { alarms?.notifyDone(it) }
     }
     suspend fun complete(id: String): Long {
         val result=db.withTransaction {
@@ -118,4 +178,9 @@ class CookingSessionRepository(
             override fun bootCount()=(installation+":"+Settings.Global.getInt(context.contentResolver,Settings.Global.BOOT_COUNT,0)).hashCode()
         }
     }
+}
+
+fun CookingSession.preparedIds(): Set<Long> {
+    val values = JSONArray(checkedJson)
+    return (0 until values.length()).mapTo(mutableSetOf()) { values.getLong(it) }
 }

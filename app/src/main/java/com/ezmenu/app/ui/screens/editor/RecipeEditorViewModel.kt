@@ -29,8 +29,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.ezmenu.app.data.local.entity.EditorDraftEntity
 
 /**
@@ -120,7 +122,9 @@ class RecipeEditorViewModel(
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
     private val draftKey = editingId?.let { "recipe:"+it } ?: "new"
-    private var autosaveJob: Job? = null
+    private val draftLock = Mutex()
+    private var originalPayload = ""
+    private var savedPayload: String? = null
     private var suppressAutosave = false
     private var saveCompleted = false
     private var uidCounter = 0L
@@ -138,20 +142,21 @@ class RecipeEditorViewModel(
                             ingredients = List(3) { EditableIngredient(uid = nextUid()) },
                             steps = listOf(EditableStep(uid = nextUid())),
                             servings = ServingsRules.clampEditor(preferred),
-                            loading = false,
                         )
                     }
                 } else {
                     loadExisting(editingId)
                 }
+                if (_uiState.value.loadError != null) return@launch
+                originalPayload = EditorDraftCodec.encode(_uiState.value)
                 repository.journalDao?.draft(draftKey)?.let { draft ->
                     _uiState.value = EditorDraftCodec.decode(draft.payload,_uiState.value)
+                    savedPayload = EditorDraftCodec.encode(_uiState.value)
                     uidCounter = maxOf(uidCounter,(_uiState.value.ingredients.map{it.uid}+_uiState.value.steps.map{it.uid}+_uiState.value.groups.map{kotlin.math.abs(it.id)}).maxOrNull()?:0)
                 }
-                autosaveJob = viewModelScope.launch {
-                    uiState.map { EditorDraftCodec.encode(it) }.distinctUntilChanged().drop(1).collect {
-                        if(!suppressAutosave && !saveCompleted) flushDraft()
-                    }
+                _uiState.update { it.copy(loading = false) }
+                uiState.map { it.copy(toast = null, autosavedAt = 0) }.distinctUntilChanged().collect {
+                    flushDraft()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -206,19 +211,41 @@ class RecipeEditorViewModel(
                         original = step,
                     )
                 },
-                loading = false,
             )
         }
     }
 
-    suspend fun flushDraft() {
-        if(suppressAutosave || saveCompleted || _uiState.value.loading || _uiState.value.loadError!=null) return
-        val dao=repository.journalDao?:return
-        val state=_uiState.value
-        try { val now=System.currentTimeMillis();dao.saveDraft(EditorDraftEntity(draftKey,state.recipeId,EditorDraftCodec.encode(state),state.title,now));_uiState.update{it.copy(autosavedAt=now)} }
-        catch(e:CancellationException){throw e} catch(e:Exception){_uiState.update{it.copy(toast="草稿暂存失败，请手动保存")}}
+    suspend fun flushDraft(): Boolean = draftLock.withLock {
+        val dao = repository.journalDao ?: return@withLock true
+        val state = _uiState.value
+        if (suppressAutosave || saveCompleted || state.loading || state.loadError != null) return@withLock true
+        try {
+            val payload = withContext(Dispatchers.Default) { EditorDraftCodec.encode(state) }
+            if (payload == originalPayload) {
+                if (savedPayload != null) {
+                    dao.deleteDraft(draftKey)
+                    savedPayload = null
+                    _uiState.update { it.copy(autosavedAt = 0) }
+                }
+            } else if (payload != savedPayload) {
+                val now = System.currentTimeMillis()
+                dao.saveDraft(EditorDraftEntity(draftKey, state.recipeId, payload, state.title, now))
+                savedPayload = payload
+                _uiState.update { it.copy(autosavedAt = now) }
+            }
+            true
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { _uiState.update { it.copy(toast = "草稿暂存失败，请重试") }; false }
     }
-    suspend fun discardDraft() { suppressAutosave=true;autosaveJob?.cancel();repository.journalDao?.deleteDraft(draftKey) }
+
+    suspend fun discardDraft(): Boolean = draftLock.withLock {
+        try {
+            repository.journalDao?.deleteDraft(draftKey)
+            suppressAutosave = true
+            true
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { _uiState.update { it.copy(toast = "草稿移除失败，请重试") }; false }
+    }
     fun onApplyParsed(rows: List<EditableIngredient>) = _uiState.update { state ->
         state.copy(ingredients=state.ingredients.filter{it.name.isNotBlank()}+rows.map{it.copy(uid=nextUid())},batchSheetVisible=false,batchText="")
     }
@@ -384,9 +411,10 @@ class RecipeEditorViewModel(
         _uiState.update { it.copy(isSaving = true) }
         viewModelScope.launch {
             try {
-                suppressAutosave=true
-                val result = persist(state, asDraft)
-                repository.journalDao?.deleteDraft(draftKey)
+                val result = draftLock.withLock {
+                    suppressAutosave = true
+                    persist(state, asDraft)
+                }
                 saveCompleted = true
                 _uiState.update {
                     it.copy(recipeId = result.recipeId, isSaving = false,
@@ -441,7 +469,8 @@ class RecipeEditorViewModel(
             baseServings = state.servings, isDraft = asDraft, category = state.category,
         )
         return repository.saveEdited(recipe, groups, ingredients, steps,
-            state.tags.map { name -> TagTriple(name,original?.orderedTags?.firstOrNull{it.name==name}?.let{TagKind.valueOf(it.kind)}?:TagKind.SCENE) },editMetadata=true)
+            state.tags.map { name -> TagTriple(name,original?.orderedTags?.firstOrNull{it.name==name}?.let{TagKind.valueOf(it.kind)}?:TagKind.SCENE) },
+            editMetadata = true, editorDraftKey = draftKey)
     }
 
     companion object {

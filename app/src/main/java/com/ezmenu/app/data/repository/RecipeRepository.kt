@@ -22,8 +22,20 @@ import com.ezmenu.app.domain.model.bulletsList
 import com.ezmenu.app.domain.model.cookTimeLabel
 import com.ezmenu.app.domain.model.materialsList
 import com.ezmenu.app.domain.model.toCard
+import com.ezmenu.app.data.local.dao.RecommendationCard
+import com.ezmenu.app.domain.IngredientMatch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+
+data class MatchedRecipe(val card: RecommendationCard, val match: IngredientMatch)
+data class RecommendationPage(val recipes: List<MatchedRecipe>, val groupCount: Int)
 
 /**
  * 菜谱数据的唯一入口。
@@ -49,6 +61,30 @@ class RecipeRepository(val dao: RecipeDao, val journalDao: com.ezmenu.app.data.l
 
     /** 编辑读取原始数值，不能使用已按目标份量换算的详情投影。 */
     suspend fun getForEditing(recipeId: Long): RecipeWithDetails? = dao.getById(recipeId)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun recommendationPage(names: List<String>, includeStaples: Boolean, page: Flow<Int>): Flow<RecommendationPage> {
+        if (names.none { it.isNotBlank() }) return flowOf(RecommendationPage(emptyList(), 0))
+        val ranked = dao.recommendationIngredients().map { rows ->
+            val candidates = rows.groupBy { it.recipeId }.map { (id, ingredients) ->
+                RecipeIngredients(id, ingredients.map { it.name })
+            }
+            IngredientRecommendations.match(candidates, names, includeStaples)
+        }
+        return combine(ranked, page) { matches, index ->
+            val groups = (matches.size + 1) / 2
+            val offset = if (groups == 0) 0 else (index.coerceAtLeast(0) % groups) * 2
+            groups to matches.subList(offset, minOf(offset + 2, matches.size)).toList()
+        }.distinctUntilChanged().flatMapLatest { (groups, selected) ->
+            if (selected.isEmpty()) flowOf(RecommendationPage(emptyList(), 0))
+            else dao.recommendationCards(selected.map { it.recipeId }).map { cards ->
+                val byId = cards.associateBy { it.id }
+                RecommendationPage(selected.mapNotNull { match ->
+                    byId[match.recipeId]?.let { MatchedRecipe(it, match) }
+                }, groups)
+            }
+        }.flowOn(Dispatchers.Default)
+    }
 
     fun observeSuggestions(leftovers: List<String>): Flow<List<RecipeCard>> =
         dao.observePublished().map { recipes ->
@@ -87,6 +123,7 @@ class RecipeRepository(val dao: RecipeDao, val journalDao: com.ezmenu.app.data.l
         steps: List<StepEntity>,
         tags: List<TagTriple>,
         editMetadata: Boolean = false,
+        editorDraftKey: String? = null,
     ): SavedRecipeResult = SavedRecipeResult(dao.saveEditedGraph(
         recipe = recipe,
         groups = groups,
@@ -94,6 +131,7 @@ class RecipeRepository(val dao: RecipeDao, val journalDao: com.ezmenu.app.data.l
         steps = steps,
         tags = tags,
         editMetadata = editMetadata,
+        editorDraftKey = editorDraftKey,
     ), recipe.isDraft)
 
     // ------------------------------------------------------------ 统计（真实查询）

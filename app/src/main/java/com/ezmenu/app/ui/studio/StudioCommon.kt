@@ -6,6 +6,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -47,18 +49,21 @@ val StudioMargin = 20.dp
     IconButton(onClick,enabled=enabled) { MsIcon(glyph,contentDescription=label,tint=if(enabled)MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha=.38f)) }
 }
 @Composable fun SearchBox(value: String,onValue: (String)->Unit,placeholder: String,modifier: Modifier=Modifier) {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     TextField(value,onValue,modifier.fillMaxWidth().border(.75.dp,MaterialTheme.colorScheme.outlineVariant.copy(alpha=.48f),RoundedCornerShape(14.dp)),placeholder={Text(placeholder,style=MaterialTheme.typography.bodyMedium,maxLines=1,overflow=TextOverflow.Ellipsis)},
         leadingIcon={MsIcon(MsGlyph.Search,tint=MaterialTheme.colorScheme.onSurfaceVariant)},
         trailingIcon=if(value.isNotEmpty()){{StudioAction(MsGlyph.Close,"清除搜索",{onValue("")})}}else null,
         singleLine=true,shape=RoundedCornerShape(14.dp),textStyle=MaterialTheme.typography.bodyMedium,
+        keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Search),
+        keyboardActions=androidx.compose.foundation.text.KeyboardActions(onSearch={ focus.clearFocus() }),
         colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surfaceContainerLow,unfocusedContainerColor=MaterialTheme.colorScheme.surfaceContainerLow,
             focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
 }
 @Composable fun ChoicePill(label: String,selected: Boolean,onClick: ()->Unit) {
-    Surface(onClick,shape=RoundedCornerShape(50),color=animateColorAsState(if(selected)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,tween(180),label="filter").value,
+    Surface(onClick,modifier=Modifier.semantics { this.selected = selected },shape=RoundedCornerShape(50),color=animateColorAsState(if(selected)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,tween(180),label="filter").value,
         border=BorderStroke(.75.dp,if(selected)MaterialTheme.colorScheme.primary.copy(alpha=.22f)else MaterialTheme.colorScheme.outlineVariant.copy(alpha=.3f)),
         contentColor=if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) {
-        Box(Modifier.defaultMinSize(minHeight=44.dp).padding(horizontal=16.dp,vertical=10.dp),contentAlignment=Alignment.Center){Text(label,style=MaterialTheme.typography.titleSmall)}
+        Box(Modifier.defaultMinSize(minHeight=48.dp).padding(horizontal=16.dp,vertical=10.dp),contentAlignment=Alignment.Center){Text(label,style=MaterialTheme.typography.titleSmall)}
     }
 }
 @Composable fun SectionTitle(title: String, modifier: Modifier = Modifier, action: (@Composable ()->Unit)? = null) {
@@ -94,18 +99,16 @@ val StudioMargin = 20.dp
         Column {
             Box {
                 EzPhoto(r.coverImageRef,r.title,Modifier.fillMaxWidth().aspectRatio(1.17f).coverTransition(r.id),placeholderLabel=r.title)
-                if(r.cookTimeMinutes>0)Surface(Modifier.align(Alignment.BottomStart).padding(8.dp),shape=RoundedCornerShape(8.dp),color=MaterialTheme.colorScheme.surface.copy(alpha=.93f)){
-                    Row(Modifier.padding(horizontal=7.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){
-                        MsIcon(MsGlyph.Schedule,size=12.dp,tint=MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(r.cookTimeMinutes.toString()+" 分钟",style=MaterialTheme.typography.labelSmall)
-                    }
-                }
                 if(r.isFavorite)Surface(Modifier.align(Alignment.TopEnd).padding(8.dp),shape=CircleShape,color=MaterialTheme.colorScheme.surface.copy(alpha=.9f)){
                     Box(Modifier.size(28.dp),contentAlignment=Alignment.Center){MsIcon(MsGlyph.Favorite,size=16.dp,tint=MaterialTheme.colorScheme.primary)}
                 }
             }
             Column(Modifier.padding(horizontal=11.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
                 Text(r.title,style=MaterialTheme.typography.headlineSmall.copy(fontSize=16.sp,lineHeight=23.sp),maxLines=2,minLines=2,overflow=TextOverflow.Ellipsis)
+                if (r.cookTimeMinutes > 0) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MsIcon(MsGlyph.Schedule, size = 14.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${r.cookTimeMinutes} 分钟", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                     val category=r.category.takeUnless{it=="全部"}.orEmpty()
                     val tint=if(category.contains("轻卡")||category.contains("素"))MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary

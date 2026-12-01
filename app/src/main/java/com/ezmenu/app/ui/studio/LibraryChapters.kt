@@ -21,18 +21,22 @@ import com.ezmenu.app.domain.model.RecipeSnapshot
 import com.ezmenu.app.ui.components.EzPhoto
 import com.ezmenu.app.ui.icons.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
 
-@Composable fun LibraryChapter(onOpen: (Long)->Unit,onEdit: (Long?)->Unit,onDiscover: ()->Unit,onCook: (Long,Int)->Unit) {
+@Composable fun LibraryChapter(onOpen: (Long)->Unit,onEdit: (Long?)->Unit,onDiscover: ()->Unit,onCook: (Long,Int)->Unit,onDrafts: () -> Unit) {
     val s=LocalStudio.current
     val wide=androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width / androidx.compose.ui.platform.LocalDensity.current.density >= 840f
     var query by rememberSaveable{mutableStateOf("")};var mode by rememberSaveable{mutableStateOf("all")}
     var category by rememberSaveable{mutableStateOf("")};var sort by rememberSaveable{mutableStateOf("updated")};var limit by rememberSaveable{mutableIntStateOf(40)}
-    val rows by remember(query,mode,category,sort,limit){s.recipeRepository.browse(query,1,mode,category,sort,limit)}.collectAsStateWithLifecycle(emptyList())
+    val rows = key(query.trim(), mode, category, sort) {
+        remember(limit) { s.recipeRepository.browse(query,1,mode,category,sort,limit + 1) }.collectAsStateWithLifecycle(null).value
+    }
     val categories by remember{s.database.recipeDao().categories()}.collectAsStateWithLifecycle(emptyList())
     val active by remember{s.cookingSessions.active()}.collectAsStateWithLifecycle(null)
-    val drafts by remember{s.database.journalDao().drafts()}.collectAsStateWithLifecycle(emptyList())
+    val drafts by remember{s.database.journalDao().draftListings(1)}.collectAsStateWithLifecycle(emptyList())
     val large=androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f
-    val visible=rows.toList()
+    val visible=rows.orEmpty().take(limit)
+    val categoryNames = remember(categories) { categories.filter { it != "全部" } }
     key(wide) {
         LazyVerticalGrid(GridCells.Adaptive(if(wide)260.dp else 144.dp),Modifier.testTag("library-grid"),contentPadding=PaddingValues(StudioMargin),
             horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
@@ -43,6 +47,25 @@ import kotlinx.coroutines.launch
                         FilledIconButton({onEdit(null)},shape=RoundedCornerShape(14.dp),modifier=Modifier.size(48.dp)){MsIcon(MsGlyph.Add,contentDescription="新建食谱",tint=MaterialTheme.colorScheme.onPrimary)}
                     }
                     ChapterRule()
+                    active?.let { session ->
+                        val snapshot = remember(session.snapshot) { RecipeSnapshot.decode(session.snapshot) }
+                        val steps = remember(snapshot) { snapshot.graph.orderedSteps }
+                        Surface(onClick = { onCook(session.recipeId, session.servings) }, shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer) {
+                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                MsIcon(MsGlyph.Cooking, tint = MaterialTheme.colorScheme.primary)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("继续下厨", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                    Text(snapshot.graph.recipe.title, style = MaterialTheme.typography.titleMedium)
+                                    steps.getOrNull(session.stepIndex)?.let { step ->
+                                        Text("第 ${session.stepIndex + 1} / ${steps.size} 步 · ${step.title}", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                                MsIcon(MsGlyph.ArrowForward, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
                     SearchBox(query,{query=it;limit=40},"搜索菜名、食材或标签")
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                         listOf("all" to "全部","favorites" to "收藏","drafts" to "草稿").forEach{(key,label)->
@@ -56,23 +79,38 @@ import kotlinx.coroutines.launch
                         Spacer(Modifier.weight(1f));if(!large)LibrarySort(sort){sort=it}
                     }
                     if(large)LibrarySort(sort){sort=it}
-                    LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        item{ChoicePill("所有分类",category.isBlank()){category=""}}
-                        items(categories.filter{it!="全部"}){c->ChoicePill(c,category==c){category=c}}
-                    }
-                    active?.let{a->Surface(onClick={onCook(a.recipeId,a.servings)},shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.primaryContainer){
-                        Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                            MsIcon(MsGlyph.Cooking,tint=MaterialTheme.colorScheme.primary)
-                            Column(Modifier.weight(1f)){Text("继续下厨",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary);Text(RecipeSnapshot.decode(a.snapshot).graph.recipe.title,style=MaterialTheme.typography.bodyMedium)}
-                            MsIcon(MsGlyph.ArrowForward,tint=MaterialTheme.colorScheme.primary)
+                    // Keep lookahead and measurement on the same category list when Room emits new groups.
+                    key(categoryNames) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item { ChoicePill("所有分类", category.isBlank()) { category = ""; limit = 40 } }
+                            items(categoryNames, key = { it }) { name ->
+                                ChoicePill(name, category == name) { category = name; limit = 40 }
+                            }
                         }
-                    }}
-                    drafts.firstOrNull()?.let{d->TextButton({onEdit(d.recipeId)},contentPadding=PaddingValues(0.dp)){MsIcon(MsGlyph.HistoryEdu);Spacer(Modifier.width(8.dp));Text("继续编写 · "+d.title.ifBlank{"未命名食谱"})}}
+                    }
+                    drafts.firstOrNull()?.let { draft ->
+                        if (mode == "drafts") TextButton(onDrafts) { Text("打开草稿箱") }
+                        else TextButton({ onEdit(draft.recipeId) }, contentPadding = PaddingValues(0.dp)) {
+                            MsIcon(MsGlyph.HistoryEdu); Spacer(Modifier.width(8.dp)); Text("继续编写 · " + draft.title.ifBlank { "未命名食谱" })
+                        }
+                    }
                 }
             }
-            if(visible.isEmpty())item(key="library-empty",span={GridItemSpan(maxLineSpan)}){EmptyChapter(if(query.isNotBlank())"没有找到食谱" else if(mode=="favorites")"暂无收藏" else if(mode=="drafts")"暂无草稿" else "还没有食谱",action=if(query.isBlank()&&mode=="all")"寻找灵感" else null,onAction=onDiscover)}
+            if (rows == null) item(span={GridItemSpan(maxLineSpan)}) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            else if (visible.isEmpty() && !(mode == "drafts" && query.isBlank() && category.isBlank() && drafts.isNotEmpty())) item(key="library-empty", span={GridItemSpan(maxLineSpan)}) {
+                val filtered = query.isNotBlank() || category.isNotBlank()
+                val title = when {
+                    filtered -> "没有符合条件的食谱"
+                    mode == "favorites" -> "尚无收藏"
+                    mode == "drafts" -> "暂无草稿"
+                    else -> "还没有食谱"
+                }
+                EmptyChapter(title, action = if (filtered) "清除筛选" else if (mode == "all") "寻找灵感" else null) {
+                    if (filtered) { query = ""; category = ""; limit = 40 } else onDiscover()
+                }
+            }
             items(visible,key={it.recipe.id}){r->RecipeTile(r,Modifier.animateItem(fadeInSpec=tween(180),placementSpec=tween(280),fadeOutSpec=tween(100)),onClick={if(r.recipe.isDraft)onEdit(r.recipe.id)else onOpen(r.recipe.id)})}
-            if(visible.size>=limit)item(key="library-more",span={GridItemSpan(maxLineSpan)}){TextButton({limit+=40}){Text("加载更多")}}
+            if(rows.orEmpty().size>limit)item(key="library-more",span={GridItemSpan(maxLineSpan)}){TextButton({limit+=40}){Text("加载更多")}}
         }
     }
 }
@@ -88,19 +126,65 @@ import kotlinx.coroutines.launch
 
 @Composable fun InspirationChapter(onOpen: (Long)->Unit) {
     val s=LocalStudio.current; val scope=rememberCoroutineScope { kotlinx.coroutines.Dispatchers.Main.immediate }
-    var query by rememberSaveable{mutableStateOf("")};var input by rememberSaveable{mutableStateOf("")};var page by rememberSaveable{mutableIntStateOf(0)}
-    val leftovers by s.settingsRepository.leftovers.collectAsStateWithLifecycle(emptyList())
-    val rows by remember(query){s.recipeRepository.browse(query,2,limit=200)}.collectAsStateWithLifecycle(emptyList())
-    val ingredientRows by remember{s.database.recipeDao().recommendationIngredients()}.collectAsStateWithLifecycle(emptyList())
-    val all by remember{s.recipeRepository.browse(scope=0,limit=10000)}.collectAsStateWithLifecycle(emptyList())
-    val ranked=remember(ingredientRows,leftovers){IngredientRecommendations.rank(ingredientRows.groupBy{it.recipeId}.map{(id,v)->RecipeIngredients(id,v.map{it.name})},leftovers)}
-    val picks=if(ranked.isEmpty())emptyList() else List(minOf(2,ranked.size)){ranked[(page*2+it)%ranked.size]}.mapNotNull{id->all.firstOrNull{it.recipe.id==id}}
-    val featured=if(query.isBlank())rows.firstOrNull()else null
-    LazyVerticalGrid(GridCells.Adaptive(144.dp),contentPadding=PaddingValues(StudioMargin),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var input by rememberSaveable { mutableStateOf("") }
+    val pantry by s.settingsRepository.pantrySelection.collectAsStateWithLifecycle(null, context = Dispatchers.Main.immediate)
+    val searching = query.isNotBlank()
+    val rows = key(query.trim()) { remember { s.recipeRepository.browse(query,2,limit=200) }.collectAsStateWithLifecycle(null).value }
+    val selection = pantry ?: return
+    var page by rememberSaveable(selection) { mutableIntStateOf(0) }
+    val recommendations = if (searching) null else key(selection) {
+        remember(selection) {
+            s.recipeRepository.recommendationPage(selection.names, selection.includeStaples, snapshotFlow { page })
+        }.collectAsStateWithLifecycle(null, context = Dispatchers.Main.immediate).value
+    }
+    val wide = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width / androidx.compose.ui.platform.LocalDensity.current.density >= 600f
+    val featured=if(!searching)rows?.firstOrNull()else null
+    LazyVerticalGrid(GridCells.Adaptive(144.dp),Modifier.testTag("inspiration-grid"),contentPadding=PaddingValues(StudioMargin),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
         item(span={GridItemSpan(maxLineSpan)}){Column(verticalArrangement=Arrangement.spacedBy(14.dp)){
             ChapterHeading("灵感")
             SearchBox(query,{query=it},"搜索灵感食谱")
         }}
+        if (!searching) item(key = "pantry-controls", span = { GridItemSpan(maxLineSpan) }) {
+            PantryControls(
+                selection, input, onInput = { input = it },
+                onAdd = { names ->
+                    input = ""
+                    scope.launch { s.settingsRepository.addLeftovers(names) }
+                },
+                onRemove = { scope.launch { s.settingsRepository.removeLeftover(it) } },
+                onStaples = { scope.launch { s.settingsRepository.setIncludeStaples(it) } },
+            )
+        }
+        if (!searching && selection.names.isNotEmpty()) {
+            item(key = "recommendation-heading", span = { GridItemSpan(maxLineSpan) }) {
+                SectionTitle("食材推荐", action = {
+                    val groups = recommendations?.groupCount ?: 0
+                    if (groups > 1) TextButton({ page = (page % groups + 1) % groups }) {
+                        MsIcon(MsGlyph.ChangeCircle); Spacer(Modifier.width(6.dp)); Text("换一组")
+                    }
+                })
+            }
+            when {
+                recommendations == null -> item(span = { GridItemSpan(maxLineSpan) }) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                recommendations.recipes.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text("没有与这些食材匹配的食谱，可以添加或移除上方的食材。",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                wide -> item(key = "recommendation-pair", span = { GridItemSpan(maxLineSpan) }) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        recommendations.recipes.forEach { recipe ->
+                            key(recipe.card.id) { PantryRecipeCard(recipe, onOpen, Modifier.weight(1f)) }
+                        }
+                        if (recommendations.recipes.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                else -> items(recommendations.recipes, key = { "pick-${it.card.id}" },
+                    span = { GridItemSpan(maxLineSpan) }) { recipe ->
+                    PantryRecipeCard(recipe, onOpen, Modifier.animateItem())
+                }
+            }
+        }
         featured?.let{item(span={GridItemSpan(maxLineSpan)}){
             Surface(onClick={onOpen(it.recipe.id)},shape=RoundedCornerShape(20.dp)){
                 Box(Modifier.fillMaxWidth().aspectRatio(1.5f)){
@@ -114,27 +198,38 @@ import kotlinx.coroutines.launch
                 }
             }
         }}
-        item(span={GridItemSpan(maxLineSpan)}){SectionTitle("食材推荐",action={if(ranked.size>2)TextButton({page++}){MsIcon(MsGlyph.ChangeCircle);Spacer(Modifier.width(4.dp));Text("换一组")}})}
-        item(span={GridItemSpan(maxLineSpan)}) {Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            if(leftovers.isNotEmpty())LazyRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){items(leftovers){name->InputChip(true,{scope.launch{s.settingsRepository.setLeftovers(leftovers-name);page=0}},label={Text(name)},trailingIcon={MsIcon(MsGlyph.Close,size=14.dp)})}}
-            TextField(input,{input=it},Modifier.fillMaxWidth(),placeholder={Text("添加食材，如番茄、鸡蛋",style=MaterialTheme.typography.bodyMedium,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)},
-                leadingIcon={MsIcon(MsGlyph.Kitchen)},trailingIcon={IconButton(onClick={val names=input.split('，',',','、').map{it.trim()}.filter{it.isNotBlank()};scope.launch{s.settingsRepository.setLeftovers((leftovers+names).distinct());page=0};input=""},enabled=input.isNotBlank()){MsIcon(MsGlyph.Add,contentDescription="添加食材")}},singleLine=true,shape=RoundedCornerShape(14.dp),
-                colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surfaceContainerLow,unfocusedContainerColor=MaterialTheme.colorScheme.surfaceContainerLow,focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
-        } }
-        if(leftovers.isNotEmpty()&&picks.isEmpty())item(span={GridItemSpan(maxLineSpan)}){Text("暂无匹配食谱",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-        items(picks,key={"pick"+it.recipe.id}){r->RecipeTile(r,Modifier.animateItem(fadeInSpec=tween(180),placementSpec=tween(280)),onClick={onOpen(r.recipe.id)})}
-        item(span={GridItemSpan(maxLineSpan)}){SectionTitle("内置食谱")}
-        items(rows.filter{it.recipe.id!=featured?.recipe?.id},key={it.recipe.id}){r->RecipeTile(r,onClick={onOpen(r.recipe.id)})}
-        if(rows.isEmpty())item(span={GridItemSpan(maxLineSpan)}){EmptyChapter("没有找到食谱")}
+        if (rows == null) item(span={GridItemSpan(maxLineSpan)}) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        else if (rows.isNotEmpty()) item(span={GridItemSpan(maxLineSpan)}){SectionTitle(if(searching) "搜索结果" else "内置食谱")}
+        items(rows.orEmpty().filter{it.recipe.id!=featured?.recipe?.id},key={it.recipe.id}){r->RecipeTile(r,onClick={onOpen(r.recipe.id)})}
+        if(rows?.isEmpty() == true && searching) item(span={GridItemSpan(maxLineSpan)}) {
+            EmptyChapter("没有找到灵感食谱", action="清除搜索条件") { query = "" }
+        }
     }
 }
 
-@Composable fun DraftsChapter(onBack: ()->Unit,onEdit: (Long?)->Unit) {
-    val s=LocalStudio.current;val drafts by remember{s.database.journalDao().drafts()}.collectAsStateWithLifecycle(emptyList())
-    val rows by remember{s.recipeRepository.browse(mode="drafts",limit=10000)}.collectAsStateWithLifecycle(emptyList())
-    Column {StudioTopBar("草稿箱",onBack);LazyColumn(contentPadding=PaddingValues(StudioMargin),verticalArrangement=Arrangement.spacedBy(14.dp)){
-        items(drafts,key={"auto"+it.key}){d->Paper{Text(d.title.ifBlank{"未命名食谱"},style=MaterialTheme.typography.headlineSmall);Text(dateLabel(d.updatedAt),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant);TextButton({onEdit(d.recipeId)}){Text("继续编写")}}}
-        items(rows,key={it.recipe.id}){r->RecipeTile(r,onClick={onEdit(r.recipe.id)})}
-        if(drafts.isEmpty()&&rows.isEmpty())item{EmptyChapter("暂无草稿",action="新建食谱",onAction={onEdit(null)})}
-    }}
+@Composable fun DraftsChapter(onBack: () -> Unit, onEdit: (Long?) -> Unit) {
+    val dao = LocalStudio.current.database.journalDao()
+    var limit by rememberSaveable { mutableIntStateOf(40) }
+    val drafts by remember(limit) { dao.draftListings(limit + 1) }.collectAsStateWithLifecycle(null)
+    Column {
+        StudioTopBar("草稿箱", onBack)
+        LazyColumn(contentPadding = PaddingValues(StudioMargin), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (drafts == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            else if (drafts.orEmpty().isEmpty()) item { EmptyChapter("暂无草稿", action = "新建食谱", onAction = { onEdit(null) }) }
+            items(drafts.orEmpty().take(limit), key = { it.listKey }) { draft ->
+                Surface({ onEdit(draft.recipeId) }, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(draft.title.ifBlank { "未命名食谱" }, style = MaterialTheme.typography.headlineSmall)
+                            Text(dateLabel(draft.updatedAt, "M月d日 HH:mm"), style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        MsIcon(MsGlyph.ArrowForward, contentDescription = "继续编写")
+                    }
+                }
+            }
+            if (drafts.orEmpty().size > limit) item { TextButton({ limit += 40 }) { Text("更多草稿") } }
+        }
+    }
 }

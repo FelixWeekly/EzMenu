@@ -2,16 +2,20 @@ package com.ezmenu.app.data.repository
 
 import com.ezmenu.app.data.local.dao.JournalDao
 import com.ezmenu.app.domain.model.RecipeSnapshot
+import com.ezmenu.app.domain.searchPattern
 import org.json.JSONArray
 
 class JournalRepository(private val dao: JournalDao) {
     fun timeline(recipeId: Long? = null, limit: Int = 60) = dao.timeline(recipeId, limit)
     fun entry(id: Long) = dao.observeEntry(id)
+    fun search(query: String, recipeId: Long?, detachedTitle: String?, limit: Int) =
+        dao.searchEntries(searchPattern(query), recipeId, detachedTitle, limit)
+    fun dishes(query: String, limit: Int) = dao.dishes(searchPattern(query), limit)
+    fun hasPublishedRecipe(id: Long) = dao.hasPublishedRecipe(id)
     fun latest(recipeId: Long) = dao.latest(recipeId)
     suspend fun saveReflection(id: Long, note: String, nextTime: String, photos: List<String>) {
         require(photos.size <= 3) { "最多保存三张照片" }
-        requireNotNull(dao.entry(id)) { "手记不存在" }
-        dao.reflection(id, note.trim(), nextTime.trim(), JSONArray(photos).toString())
+        check(dao.reflection(id, note.trim(), nextTime.trim(), JSONArray(photos).toString()) == 1) { "手记不存在" }
     }
     companion object {
         fun photos(json: String): List<String> = runCatching {

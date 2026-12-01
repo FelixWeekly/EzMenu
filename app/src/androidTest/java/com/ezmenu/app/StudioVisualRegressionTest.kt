@@ -26,7 +26,7 @@ class StudioVisualRegressionTest {
         app=ApplicationProvider.getApplicationContext();withTimeout(20000){app.services.ready.first{it}}
         oldTheme=app.services.settingsRepository.theme.first();app.services.settingsRepository.setTheme(args.getString("theme")?:"light")
         recipeId=app.services.database.recipeDao().saveFullGraph(RecipeEntity(title="周末的番茄炖牛肉",story="番茄与牛肉慢炖，汤汁浓郁。",coverImageRef="drawable:recipe_beef_stew",category="家常慢炖",cookTimeMinutes=90),
-            listOf(IngredientGroupEntity(recipeId=0,name="主料")),listOf(listOf(IngredientEntity(recipeId=0,groupId=0,name="牛肉",baseAmount=500.0,unitLabel="g"))),
+            listOf(IngredientGroupEntity(recipeId=0,name="主料")),listOf(listOf(IngredientEntity(recipeId=0,groupId=0,name="牛肉（切成约三厘米的块）",baseAmount=500.0,unitLabel="g"))),
             listOf(StepEntity(recipeId=0,title="慢炖入味",body="耐心等待，直到牛肉软烂、汤汁浓郁。",timerSeconds=60),StepEntity(recipeId=0,title="开盖收汁",body="开盖小火收浓汤汁，调味后盛盘。")),emptyList())
         listOf(Triple("香煎迷迭香三文鱼排","drawable:recipe_salmon_card",18),Triple("牛油果溏心蛋吐司","drawable:recipe_avocado_toast",10),Triple("野菌燕麦浓汤","drawable:recipe_mushroom_soup",25)).forEachIndexed{index,(title,cover,time)->
             extraIds+=app.services.database.recipeDao().saveFullGraph(RecipeEntity(title=title,coverImageRef=cover,cookTimeMinutes=time,category=if(index==1)"元气早餐" else "轻卡减脂",updatedAt=System.currentTimeMillis()-60000-index),emptyList(),emptyList(),emptyList(),emptyList())
@@ -42,6 +42,23 @@ class StudioVisualRegressionTest {
         app.services.database.recipeDao().deleteRecipe(recipeId);app.services.settingsRepository.setTheme(oldTheme)
     }
     private fun waitText(text: String){compose.waitUntil(20000){compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()}}
+    private fun journeyShot(screen: String) {
+        val name = args.getString("journeyName") ?: return
+        compose.mainClock.advanceTimeBy(450)
+        compose.waitForIdle()
+        val target = File(app.cacheDir,"journey-$name-$screen.png")
+        target.outputStream().use { output ->
+            if (screen == "leave" || screen == "dish-filter") {
+                // Dialogs have their own window. Capture the composed display including its backdrop.
+                val capture = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("screencap -p")
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(capture).use { it.copyTo(output) }
+            } else {
+                val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+                try { bitmap.compress(Bitmap.CompressFormat.PNG,100,output) }
+                finally { bitmap.recycle() }
+            }
+        }
+    }
     private fun shot(name: String){compose.waitForIdle();if(args.getString("cinematic")=="true"&&name=="library")File(app.cacheDir,"preview-start-ms").writeText(android.os.SystemClock.elapsedRealtime().toString());val b=compose.onRoot().captureToImage().asAndroidBitmap();File(app.cacheDir,"studio-"+suffix+"-"+name+".png").outputStream().use{b.compress(Bitmap.CompressFormat.PNG,100,it)};if(args.getString("cinematic")=="true"&&name=="settings"){Thread.sleep(800);File(app.cacheDir,"preview-end-ms").writeText(android.os.SystemClock.elapsedRealtime().toString())}}
     private fun previewAction(action: ()->Unit){
         if(args.getString("cinematic")!="true"){action();return}
@@ -79,6 +96,13 @@ class StudioVisualRegressionTest {
         if(args.getString("cinematic")=="true"){compose.onNodeWithContentDescription("收藏").previewClick();compose.onNodeWithContentDescription("取消收藏").previewClick()}
         compose.onNodeWithContentDescription("编辑").previewClick();waitText("修改食谱");shot("editor")
         previewBack();waitText("食谱详情")
+        if (args.getString("visualName") != null && args.getString("cinematic") != "true") {
+            compose.onNodeWithTag("recipe-content").performScrollToNode(hasText("已备 0/1"))
+            compose.onNodeWithText("牛肉（切成约三厘米的块）").performScrollTo().performClick()
+            compose.onNodeWithText("已备 1/1").performScrollTo()
+            compose.mainClock.advanceTimeBy(400)
+            shot("preparation")
+        }
         compose.onNodeWithTag("recipe-content").performScrollToNode(hasText("开始烹饪"))
         compose.onNodeWithText("开始烹饪").previewClick();waitText("烹饪");shot("cooking")
         if(args.getString("cinematic")=="true"){compose.onNodeWithText("下一步").previewClick();compose.onNodeWithText("上一步").previewClick()}
@@ -93,5 +117,45 @@ class StudioVisualRegressionTest {
         compose.onNodeWithTag("nav-profile").previewClick();compose.onNodeWithTag("profile-list").assertExists();shot("profile")
         compose.onNodeWithTag("profile-list").performScrollToNode(hasText("厨房与外观设置"))
         compose.onNodeWithText("厨房与外观设置").previewClick();waitText("外观");shot("settings")
+    }
+
+    @Test fun resumeCookFindAReflectionAndLeaveWithChanges() {
+        runBlocking {
+            val session = app.services.cookingSessions.start(recipeId, 2, startTimer = true)
+            app.services.cookingSessions.step(session.id, 1)
+        }
+        waitText("第 2 / 2 步 · 开盖收汁")
+        journeyShot("resume")
+        compose.onNodeWithText("继续下厨").performClick()
+        waitText("第 2 / 2 步")
+        compose.onNodeWithTag("cooking-content").performScrollToNode(hasContentDescription("查看第 1 步"))
+        journeyShot("other-timer")
+        Espresso.pressBack()
+        waitText("继续下厨")
+        compose.onNodeWithTag("nav-journal").performClick()
+        waitText("所有食谱")
+        compose.onNodeWithText("所有食谱").performClick()
+        waitText("搜索做过的菜")
+        compose.onNodeWithText("搜索做过的菜").performTextInput("番茄")
+        Espresso.closeSoftKeyboard()
+        val dish = hasText("周末的番茄炖牛肉") and hasText("1 篇")
+        compose.waitUntil(15000) { compose.onAllNodes(dish).fetchSemanticsNodes().isNotEmpty() }
+        journeyShot("dish-filter")
+        compose.onNode(dish).performClick()
+        val card = hasTestTag("journal-card-$logId")
+        val journal = compose.onNodeWithTag("journal-list")
+        journal.performScrollToNode(card)
+        journeyShot("journal-results")
+        compose.onNode(card).performClick()
+        compose.waitUntil(15000) { compose.onAllNodesWithTag("journal-entry").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("journal-entry").performScrollToNode(hasTestTag("journal-adjustment"))
+        compose.onNodeWithTag("journal-adjustment").performTextReplacement("下次提前十分钟收汁")
+        Espresso.closeSoftKeyboard()
+        compose.onNodeWithContentDescription("返回").performClick()
+        waitText("保存手记的修改？")
+        journeyShot("leave")
+        compose.onNodeWithText("保存并返回").performClick()
+        waitText("周末的番茄炖牛肉")
+        Assert.assertEquals("下次提前十分钟收汁", runBlocking { app.services.database.journalDao().entry(logId)!!.nextTime })
     }
 }
