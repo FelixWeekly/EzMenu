@@ -7,9 +7,14 @@
 
 <div align="center">
 
-**把喜欢的菜写下来，把每次下厨的心得留下来。**
-
-一款中文 Android 离线食谱应用，陪你记录配方、按步骤下厨，再为下一餐留一笔。
+<p>
+  <picture>
+    <source media="(max-width: 480px) and (prefers-color-scheme: dark)" srcset="portfolio/v1.2/intro-mobile-dark.png">
+    <source media="(max-width: 480px)" srcset="portfolio/v1.2/intro-mobile-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="portfolio/v1.2/intro-dark.png">
+    <img src="portfolio/v1.2/intro-light.png" width="600" alt="把喜欢的菜写下来，把每次下厨的心得留下来。 一款中文 Android 离线食谱应用，陪你记录配方、按步骤下厨，再为下一餐留一笔。">
+  </picture>
+</p>
 
 [![Version](https://img.shields.io/badge/version-1.2-98502F?style=flat-square)](https://github.com/FelixWeekly/EzMenu/releases/tag/v1.2)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-687A58?style=flat-square&logo=android&logoColor=white)
