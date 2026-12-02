@@ -1,4 +1,9 @@
-# 旬食 · EzMenu
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="portfolio/v1.2/title-dark.png">
+    <img src="portfolio/v1.2/title-light.png" width="400" height="72" alt="旬食 · EzMenu">
+  </picture>
+</h1>
 
 <div align="center">
 
