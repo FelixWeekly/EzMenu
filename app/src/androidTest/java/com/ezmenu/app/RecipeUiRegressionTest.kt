@@ -218,6 +218,190 @@ class RecipeUiRegressionTest {
         labels.forEach { label -> entry.performScrollToNode(hasText(label)); compose.onNodeWithText(label).assertExists() }
     }
 
+    @Test fun a_emptyLibraryAndFilteredListsOfferRelevantActions() {
+        val grid = compose.onNodeWithTag("library-grid")
+        awaitText("写第一道食谱")
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        compose.onNodeWithText("从灵感收录").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithTag("inspiration-grid").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("nav-library").performClick()
+        compose.onNodeWithText("写第一道食谱").performClick()
+        compose.waitUntil(10000) { compose.onAllNodesWithTag("editor-list").fetchSemanticsNodes().isNotEmpty() }
+        Espresso.pressBack()
+        awaitText("写第一道食谱")
+        seed()
+        awaitText(prefix)
+        grid.performScrollToNode(hasText("收藏", substring = false))
+        compose.onNodeWithText("收藏").performClick()
+        awaitText("尚无收藏")
+        compose.onNodeWithText("查看全部食谱").performClick()
+        compose.onAllNodes(hasSetTextAction()).onFirst().performTextReplacement(prefix + "无匹配")
+        Espresso.closeSoftKeyboard()
+        awaitText("没有符合条件的食谱")
+        compose.onNodeWithText("清除筛选").performClick()
+        awaitText(prefix)
+    }
+
+    @Test fun tagsKeepSeparatorsAcrossKeystrokesAndDraftRestore() {
+        compose.onNodeWithContentDescription("新建食谱").performClick()
+        val editor = compose.onNodeWithTag("editor-list")
+        editor.performScrollToNode(hasTestTag("recipe-title"))
+        compose.onNodeWithTag("recipe-title").performTextReplacement(prefix)
+        val field = hasText("标签") and hasSetTextAction()
+        editor.performScrollToNode(field)
+        compose.onNode(field).performClick().performTextInput("快手")
+        compose.onNode(field).performTextInput("，")
+        compose.onNode(field).assertTextContains("快手，")
+        compose.onNode(field).performTextInput("晚餐")
+        compose.onNode(field).assertTextContains("快手，晚餐")
+        compose.onNode(field).performTextReplacement("周末，快手，快手，")
+        Espresso.closeSoftKeyboard()
+        Espresso.pressBack()
+        val resume = "继续编写 · " + prefix
+        awaitText(resume)
+        compose.onNodeWithTag("library-grid").performScrollToNode(hasText(resume))
+        compose.onNodeWithText(resume).performClick()
+        editor.performScrollToNode(field)
+        compose.onNode(field).assertTextContains("周末，快手，快手，")
+        compose.onNode(field).performTextReplacement("晚餐")
+        Espresso.closeSoftKeyboard()
+        compose.onNodeWithText("暂存草稿").performClick()
+        awaitText("草稿箱")
+        val graph = runBlocking { repo.observeDrafts().first().first { it.title == prefix } }
+        assertEquals(listOf("晚餐"), runBlocking { repo.getForEditing(graph.id)!!.orderedTags.map { it.name } })
+    }
+
+    @Test fun selectedServingsReachShareAndSurviveRecreation() {
+        val id = seed()
+        runBlocking {
+            val dao = app.services.database.recipeDao()
+            dao.updateRecipe(dao.getById(id)!!.recipe.copy(baseServings = 2))
+            settings.setDefaultServings(2)
+        }
+        awaitText(prefix)
+        compose.onNodeWithText(prefix).performClick()
+        val detail = awaitRecipeContent()
+        detail.performScrollToNode(hasContentDescription("增加份量"))
+        repeat(2) { compose.onNodeWithContentDescription("增加份量").performClick() }
+        awaitText("4 人份")
+        runBlocking { settings.setDefaultServings(3) }
+        compose.activityRule.scenario.recreate()
+        awaitRecipeContent().performScrollToNode(hasText("4 人份"))
+        compose.onNodeWithContentDescription("分享").performClick()
+        compose.waitUntil(15000) { compose.onAllNodesWithContentDescription("分享卡片预览，4 人份").fetchSemanticsNodes().isNotEmpty() }
+
+        val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        fun save(label: String, ext: String): File {
+            val file = File(app.cacheDir, "exports/ui-share." + ext)
+            file.delete()
+            val uri = androidx.core.content.FileProvider.getUriForFile(app, "com.ezmenu.app.files", file)
+            val filter = android.content.IntentFilter(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                addDataType("*/*")
+            }
+            val result = android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_OK, android.content.Intent().setData(uri))
+            val monitor = instrumentation.addMonitor(filter, result, true)
+            try {
+                compose.onNodeWithTag("share-list").performScrollToNode(hasText(label))
+                compose.onNodeWithText(label).performClick()
+                compose.waitUntil(20000) { file.length() > 0 && compose.onAllNodesWithText("文件已保存").fetchSemanticsNodes().isNotEmpty() }
+            } finally { instrumentation.removeMonitor(monitor) }
+            return file
+        }
+        val card = android.graphics.BitmapFactory.decodeFile(save("保存卡片图片", "png").path)
+        assertEquals(1080, card.width)
+        card.recycle()
+        val pdf = save("导出完整 PDF", "pdf")
+        android.os.ParcelFileDescriptor.open(pdf, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use {
+            android.graphics.pdf.PdfRenderer(it).use { renderer -> assertTrue(renderer.pageCount > 0) }
+        }
+        java.util.zip.ZipFile(save("导出 Markdown 与图片包", "zip")).use { archive ->
+            val markdown = archive.getInputStream(archive.getEntry("recipe.md")).bufferedReader().use { it.readText() }
+            assertTrue(markdown.contains("4 人份"))
+            assertTrue(markdown.contains("1200g"))
+        }
+    }
+
+    @Test fun builtinHistoryFollowsItsOwnCopy() {
+        val key = "source-" + prefix
+        val dao = app.services.database.recipeDao()
+        val source = runBlocking {
+            val id = seed(origin = "BUILTIN")
+            dao.updateRecipe(dao.getById(id)!!.recipe.copy(sourceKey = key))
+            val session = app.services.cookingSessions.start(id, 2)
+            val entry = app.services.cookingSessions.complete(session.id)
+            app.services.journalRepository.saveReflection(entry, "这次合适", "下次少放盐", emptyList())
+            val copy = dao.getById(session.recipeId)!!.recipe
+            dao.updateRecipe(copy.copy(title = prefix + "个人副本"))
+            id
+        }
+        try {
+            compose.onNodeWithTag("nav-discover").performClick()
+            val search = compose.onAllNodes(hasSetTextAction()).onFirst()
+            search.performTextReplacement(prefix)
+            Espresso.closeSoftKeyboard()
+            awaitText(prefix + "内置")
+            compose.onNodeWithText(prefix + "内置").performClick()
+            val detail = awaitRecipeContent()
+            detail.performScrollToNode(hasText("下次调整 · 下次少放盐"))
+            detail.performScrollToNode(hasText("查看我的版本"))
+            compose.onNodeWithText("查看我的版本").performClick()
+            awaitText(prefix + "个人副本")
+            Espresso.pressBack()
+            val copyId = runBlocking { dao.publishedCopy("copy:" + key).first()!! }
+            runBlocking { dao.trash(copyId, 1) }
+            compose.waitUntil(10000) { compose.onAllNodesWithText("查看我的版本").fetchSemanticsNodes().isEmpty() }
+            runBlocking { dao.permanentlyDelete(copyId) }
+            assertNull(runBlocking { dao.publishedCopy("copy:" + key).first() })
+        } finally {
+            runBlocking {
+                app.services.database.openHelper.writableDatabase.execSQL("DELETE FROM cook_logs WHERE recipeTitle=?", arrayOf(prefix + "内置"))
+                dao.deleteRecipe(source)
+            }
+        }
+    }
+
+    @Test fun twoTimerNotificationsOpenTheirOwnStepsAndExpiredTapOpensTheJournal() {
+        val id = seed(durations = listOf(2, 3))
+        val repo = app.services.cookingSessions
+        val session = runBlocking { repo.start(id, 2) }
+        val alarms = com.ezmenu.app.util.CookingAlarms(app)
+        val manager = app.getSystemService(android.app.NotificationManager::class.java)
+        try {
+            if (!alarms.enabled()) {
+                // Permission fallback still resolves the same destinations without issuing a system alert.
+                runBlocking {
+                    assertTrue(repo.openReminder(session.id, 1))
+                    assertEquals(1, repo.dao.session(session.id)!!.stepIndex)
+                    repo.abandon(session.id)
+                    assertFalse(repo.openReminder(session.id, 0))
+                }
+                return
+            }
+            runBlocking {
+                repo.changeTimer(session.id, 0, "toggle")
+                repo.changeTimer(session.id, 1, "toggle")
+            }
+            fun notification(step: Int) = manager.activeNotifications.firstOrNull { it.id == (session.id + step).hashCode() }?.notification
+            compose.waitUntil(25000) { notification(0) != null && notification(1) != null }
+            val first = notification(0)!!
+            val second = notification(1)!!
+            assertTrue(first.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString().contains(prefix))
+            assertNotEquals(first.contentIntent, second.contentIntent)
+            second.contentIntent.send()
+            awaitText("第 2 / 2 步")
+            first.contentIntent.send()
+            awaitText("第 1 / 2 步")
+            runBlocking { repo.complete(session.id) }
+            second.contentIntent.send()
+            awaitText("料理手记")
+            assertNull(runBlocking { repo.dao.active() })
+        } finally {
+            runBlocking { if (repo.dao.active()?.id == session.id) repo.abandon(session.id) }
+            (0..1).forEach { manager.cancel((session.id + it).hashCode()) }
+        }
+    }
+
     @Test fun legacyRecipeWithoutStepsHasDisabledCookingAction() {
         seed(empty = true)
         compose.onAllNodes(hasSetTextAction()).onFirst().performTextReplacement(prefix)

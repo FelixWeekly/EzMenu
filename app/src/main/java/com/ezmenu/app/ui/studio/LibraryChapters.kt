@@ -17,10 +17,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ezmenu.app.domain.*
+import com.ezmenu.app.data.repository.browsePages
 import com.ezmenu.app.domain.model.RecipeSnapshot
 import com.ezmenu.app.ui.components.EzPhoto
 import com.ezmenu.app.ui.icons.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.Dispatchers
 
 @Composable fun LibraryChapter(onOpen: (Long)->Unit,onEdit: (Long?)->Unit,onDiscover: ()->Unit,onCook: (Long,Int)->Unit,onDrafts: () -> Unit) {
@@ -29,14 +31,18 @@ import kotlinx.coroutines.Dispatchers
     var query by rememberSaveable{mutableStateOf("")};var mode by rememberSaveable{mutableStateOf("all")}
     var category by rememberSaveable{mutableStateOf("")};var sort by rememberSaveable{mutableStateOf("updated")};var limit by rememberSaveable{mutableIntStateOf(40)}
     val rows = key(query.trim(), mode, category, sort) {
-        remember(limit) { s.recipeRepository.browse(query,1,mode,category,sort,limit + 1) }.collectAsStateWithLifecycle(null).value
+        remember { s.database.browsePages(snapshotFlow { limit }.flowOn(Dispatchers.Main.immediate), query, 1, mode, category, sort) }.collectAsStateWithLifecycle(null).value
     }
     val categories by remember{s.database.recipeDao().categories()}.collectAsStateWithLifecycle(emptyList())
     val active by remember{s.cookingSessions.active()}.collectAsStateWithLifecycle(null)
     val drafts by remember{s.database.journalDao().draftListings(1)}.collectAsStateWithLifecycle(emptyList())
     val large=androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f
     val visible=rows.orEmpty().take(limit)
+    val emptyKitchen = mode == "all" && query.isBlank() && category.isBlank() && rows?.isEmpty() == true && drafts.isEmpty() && active == null
     val categoryNames = remember(categories) { categories.filter { it != "全部" } }
+    var firstLoad by remember { mutableStateOf(true) }
+    if (firstLoad && rows == null) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
+    LaunchedEffect(Unit) { firstLoad = false }
     key(wide) {
         LazyVerticalGrid(GridCells.Adaptive(if(wide)260.dp else 144.dp),Modifier.testTag("library-grid"),contentPadding=PaddingValues(StudioMargin),
             horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
@@ -66,25 +72,27 @@ import kotlinx.coroutines.Dispatchers
                             }
                         }
                     }
-                    SearchBox(query,{query=it;limit=40},"搜索菜名、食材或标签")
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        listOf("all" to "全部","favorites" to "收藏","drafts" to "草稿").forEach{(key,label)->
-                            Column(Modifier.padding(end=20.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                                TextButton({mode=key;limit=40},contentPadding=PaddingValues(horizontal=0.dp)){
-                                    Text(label,style=MaterialTheme.typography.titleMedium,color=if(mode==key)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!emptyKitchen) {
+                        SearchBox(query,{query=it;limit=40},"搜索菜名、食材或标签")
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            listOf("all" to "全部","favorites" to "收藏","drafts" to "草稿").forEach{(key,label)->
+                                Column(Modifier.padding(end=20.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                                    TextButton({mode=key;limit=40},contentPadding=PaddingValues(horizontal=0.dp)){
+                                        Text(label,style=MaterialTheme.typography.titleMedium,color=if(mode==key)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Box(Modifier.size(22.dp,2.dp).background(if(mode==key)MaterialTheme.colorScheme.primary else Color.Transparent,RoundedCornerShape(1.dp)))
                                 }
-                                Box(Modifier.size(22.dp,2.dp).background(if(mode==key)MaterialTheme.colorScheme.primary else Color.Transparent,RoundedCornerShape(1.dp)))
                             }
+                            Spacer(Modifier.weight(1f));if(!large)LibrarySort(sort){sort=it}
                         }
-                        Spacer(Modifier.weight(1f));if(!large)LibrarySort(sort){sort=it}
-                    }
-                    if(large)LibrarySort(sort){sort=it}
-                    // Keep lookahead and measurement on the same category list when Room emits new groups.
-                    key(categoryNames) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item { ChoicePill("所有分类", category.isBlank()) { category = ""; limit = 40 } }
-                            items(categoryNames, key = { it }) { name ->
-                                ChoicePill(name, category == name) { category = name; limit = 40 }
+                        if(large)LibrarySort(sort){sort=it}
+                        // Keep lookahead and measurement on the same category list when Room emits new groups.
+                        key(categoryNames) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item { ChoicePill("所有分类", category.isBlank()) { category = ""; limit = 40 } }
+                                items(categoryNames, key = { it }) { name ->
+                                    ChoicePill(name, category == name) { category = name; limit = 40 }
+                                }
                             }
                         }
                     }
@@ -105,8 +113,25 @@ import kotlinx.coroutines.Dispatchers
                     mode == "drafts" -> "暂无草稿"
                     else -> "还没有食谱"
                 }
-                EmptyChapter(title, action = if (filtered) "清除筛选" else if (mode == "all") "寻找灵感" else null) {
-                    if (filtered) { query = ""; category = ""; limit = 40 } else onDiscover()
+                if (emptyKitchen) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EmptyChapter("还没有食谱")
+                        Button({ onEdit(null) }) { Text("写第一道食谱") }
+                        OutlinedButton(onDiscover) { Text("从灵感收录") }
+                    }
+                } else EmptyChapter(title, action = when {
+                    filtered -> "清除筛选"
+                    mode == "favorites" -> "查看全部食谱"
+                    mode == "drafts" -> "新建食谱"
+                    else -> "寻找灵感"
+                }) {
+                    when {
+                        filtered -> { query = ""; category = ""; limit = 40 }
+                        mode == "favorites" -> mode = "all"
+                        mode == "drafts" -> onEdit(null)
+                        else -> onDiscover()
+                    }
                 }
             }
             items(visible,key={it.recipe.id}){r->RecipeTile(r,Modifier.animateItem(fadeInSpec=tween(180),placementSpec=tween(280),fadeOutSpec=tween(100)),onClick={if(r.recipe.isDraft)onEdit(r.recipe.id)else onOpen(r.recipe.id)})}
@@ -135,7 +160,7 @@ import kotlinx.coroutines.Dispatchers
     var page by rememberSaveable(selection) { mutableIntStateOf(0) }
     val recommendations = if (searching) null else key(selection) {
         remember(selection) {
-            s.recipeRepository.recommendationPage(selection.names, selection.includeStaples, snapshotFlow { page })
+            s.recipeRepository.recommendationPage(selection.names, selection.includeStaples, snapshotFlow { page }.flowOn(Dispatchers.Main.immediate))
         }.collectAsStateWithLifecycle(null, context = Dispatchers.Main.immediate).value
     }
     val wide = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width / androidx.compose.ui.platform.LocalDensity.current.density >= 600f

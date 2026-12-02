@@ -24,6 +24,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.ezmenu.app.EzMenuApplication
 import com.ezmenu.app.ui.theme.EzMenuTheme
@@ -31,7 +32,7 @@ import com.ezmenu.app.ui.icons.*
 import com.ezmenu.app.ui.screens.editor.RecipeEditorScreen
 import com.ezmenu.app.navigation.Routes
 
-@Composable fun StudioApp() {
+@Composable fun StudioApp(reminder: com.ezmenu.app.ReminderTarget? = null, consumed: () -> Unit = {}) {
     val context=LocalContext.current
     val services=remember { (context.applicationContext as EzMenuApplication).services }
     val mode by services.settingsRepository.theme.collectAsStateWithLifecycle("system")
@@ -40,11 +41,12 @@ import com.ezmenu.app.navigation.Routes
     EzMenuTheme(mode) { CompositionLocalProvider(LocalStudio provides services) {
         if(!ready) Box(Modifier.fillMaxSize(),contentAlignment=androidx.compose.ui.Alignment.Center){CircularProgressIndicator()}
         else if(error!=null) Box(Modifier.fillMaxSize().padding(22.dp)){EmptyChapter("档案暂时无法打开",error!!)}
-        else StudioNavigation()
+        else StudioNavigation(reminder, consumed)
     } }
 }
 
-@Composable private fun StudioNavigation() {
+@Composable private fun StudioNavigation(reminder: com.ezmenu.app.ReminderTarget?, consumed: () -> Unit) {
+    val services = LocalStudio.current
     val nav=rememberNavController()
     val snack=remember{SnackbarHostState()}
     val feedbackScope=rememberCoroutineScope { kotlinx.coroutines.Dispatchers.Main.immediate }
@@ -74,22 +76,46 @@ import com.ezmenu.app.navigation.Routes
                 composable("trash") { TrashChapter({nav.popBackStack()},open) }
                 composable("drafts") { DraftsChapter({nav.popBackStack()},editor) }
                 composable("recipe/{recipeId}",listOf(navArgument("recipeId"){type=NavType.LongType})) { e ->
-                    CompositionLocalProvider(LocalCoverVisibility provides this) { RecipeChapter(e.arguments!!.getLong("recipeId"),{nav.popBackStack()},editor,cook,{nav.navigate("entry/"+it)},{nav.navigate("share/recipe/"+it)}) }
+                    CompositionLocalProvider(LocalCoverVisibility provides this) { RecipeChapter(e.arguments!!.getLong("recipeId"),{nav.popBackStack()},editor,cook,{nav.navigate("entry/"+it)},{ id, n, session -> nav.navigate("share/recipe/$id?servings=$n" + (session?.let { "&session=$it" } ?: "")) },open) }
                 }
                 composable("entry/{id}",listOf(navArgument("id"){type=NavType.LongType})) { e ->
                     JournalEntryChapter(e.arguments!!.getLong("id"),{nav.popBackStack()},{nav.navigate("share/journal/"+it)},open)
                 }
-                composable("share/{kind}/{id}",listOf(navArgument("kind"){type=NavType.StringType},navArgument("id"){type=NavType.LongType})) { e ->
-                    ShareChapter(e.arguments!!.getString("kind")!!,e.arguments!!.getLong("id")){nav.popBackStack()}
+                composable("share/{kind}/{id}?servings={servings}&session={session}",listOf(navArgument("kind"){type=NavType.StringType},navArgument("id"){type=NavType.LongType},navArgument("servings"){type=NavType.IntType;defaultValue=0},navArgument("session"){type=NavType.StringType;nullable=true;defaultValue=null})) { e ->
+                    ShareChapter(e.arguments!!.getString("kind")!!,e.arguments!!.getLong("id"),e.arguments!!.getInt("servings"),e.arguments!!.getString("session")){nav.popBackStack()}
                 }
                 composable(Routes.EDITOR_NEW) { RecipeEditorScreen({nav.popBackStack()},{result -> nav.finishStudioEditor(result) },{nav.navigate("drafts")}) }
                 composable(Routes.EDITOR_PATTERN,listOf(navArgument("recipeId"){type=NavType.LongType})) { RecipeEditorScreen({nav.popBackStack()},{result -> nav.finishStudioEditor(result) },{nav.navigate("drafts")}) }
+                composable("reminder/{sessionId}", listOf(navArgument("sessionId"){type=NavType.StringType})) { entry ->
+                    CookingChapter(0, 0, { nav.popBackStack() }, { id ->
+                        nav.navigate("entry/" + id) { popUpTo(entry.destination.id) { inclusive = true } }
+                    }, existingSessionId = entry.arguments!!.getString("sessionId"))
+                }
                 composable("cook/{recipeId}?servings={servings}",listOf(navArgument("recipeId"){type=NavType.LongType},navArgument("servings"){type=NavType.IntType;defaultValue=2})) { e ->
-                    CookingChapter(e.arguments!!.getLong("recipeId"),e.arguments!!.getInt("servings"),{nav.popBackStack()}) { id ->
+                    CookingChapter(e.arguments!!.getLong("recipeId"),e.arguments!!.getInt("servings"),{nav.popBackStack()}, { id ->
                         nav.navigate("entry/"+id){popUpTo(nav.currentDestination!!.id){inclusive=true};launchSingleTop=true}
-                    }
+                    })
                 }
     } }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(reminder, graph) {
+        if (reminder != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+            lifecycle.currentStateFlow.first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) }
+            nav.currentBackStackEntry?.lifecycle?.currentStateFlow?.first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) }
+            if (services.cookingSessions.openReminder(reminder.sessionId, reminder.step)) {
+                val current = nav.currentBackStackEntry
+                if (current?.destination?.route != "reminder/{sessionId}" || current.arguments?.getString("sessionId") != reminder.sessionId) {
+                    nav.navigate("reminder/" + reminder.sessionId)
+                }
+            } else {
+                val entry = services.database.journalDao().entryForSession(reminder.sessionId)
+                if (entry != null) nav.navigate("entry/" + entry.id) { launchSingleTop = true }
+                else selectTab("library")
+                feedback("这次烹饪已经结束")
+            }
+            consumed()
+        }
+    }
     CompositionLocalProvider(LocalStudioFeedback provides feedback) {
     Scaffold(containerColor=MaterialTheme.colorScheme.surface,
         snackbarHost={

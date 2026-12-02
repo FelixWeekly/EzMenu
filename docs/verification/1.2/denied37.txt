@@ -1,0 +1,6 @@
+
+com.ezmenu.app.CookingAlarmRegressionTest:.
+
+Time: 2.31
+
+OK (1 test)

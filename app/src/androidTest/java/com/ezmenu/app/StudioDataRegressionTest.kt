@@ -181,6 +181,7 @@ class StudioDataRegressionTest {
         try{
             val id=recipe();val sessions=CookingSessionRepository(db,Clock());sessions.complete(sessions.start(id,2).id)
             val photo=File(wrapped.filesDir,"covers/probe.jpg");photo.parentFile!!.mkdirs();photo.writeBytes(byteArrayOf(1,2,3))
+            db.recipeDao().getById(id)!!.recipe.let { db.recipeDao().updateRecipe(it.copy(coverImageRef = "cover:probe.jpg")) }
             val repo=ArchiveRepository(wrapped,db,settings);val file=repo.export(File(temp,"archive.ezmenu"));assertEquals(1,repo.inspect(file).entries)
             val graph=db.recipeDao().getById(id)!!;db.recipeDao().updateRecipe(graph.recipe.copy(title="临时改名"));repo.restore(file)
             assertEquals("手记回归炖菜",db.recipeDao().getById(id)!!.recipe.title)
@@ -240,11 +241,13 @@ class StudioDataRegressionTest {
         try{
             val id=recipe();val sessions=CookingSessionRepository(db,Clock());val active=sessions.start(id,2)
             val photo=File(wrapped.filesDir,"covers/probe.jpg");photo.parentFile!!.mkdirs();photo.writeBytes(byteArrayOf(1,2,3))
+            db.recipeDao().getById(id)!!.recipe.let { db.recipeDao().updateRecipe(it.copy(coverImageRef = "cover:probe.jpg")) }
             val repo=ArchiveRepository(wrapped,db,settings);val archive=repo.export(File(temp,"restore.ezmenu"))
+            db.recipeDao().getById(id)!!.recipe.let { db.recipeDao().updateRecipe(it.copy(title = "待保留的原菜", coverImageRef = null)) }
             check(photo.delete());check(photo.mkdir())
             try{repo.restore(archive);fail("write failure should roll back")}catch(expected:Exception){
                 assertEquals(active.id,db.journalDao().active()!!.id)
-                assertEquals("手记回归炖菜",db.recipeDao().getById(id)!!.recipe.title)
+                assertEquals("待保留的原菜",db.recipeDao().getById(id)!!.recipe.title)
             }
         }finally{settings.importSettings(original);temp.deleteRecursively()}
     }
@@ -270,11 +273,105 @@ class StudioDataRegressionTest {
         repeat(10){val begin=android.os.SystemClock.elapsedRealtime();db.recipeDao().observePublished().first();graphSamples+=android.os.SystemClock.elapsedRealtime()-begin}
         File(context.cacheDir,"studio-performance.json").writeText(JSONObject().put("recipes",1000).put("entries",5000).put("fixtureMs",android.os.SystemClock.elapsedRealtime()-start).put("querySamplesMs",JSONArray(samples)).put("originalGraphQuerySamplesMs",JSONArray(graphSamples)).put("device",android.os.Build.MODEL).put("sdk",android.os.Build.VERSION.SDK_INT).toString())
     }
+    @Test fun missingPhotoTargetAndLargeOriginalServingsSurviveEditing(): Unit = runBlocking {
+        val id = recipe()
+        val dao = db.recipeDao()
+        dao.updateRecipe(dao.getById(id)!!.recipe.copy(baseServings = 18))
+        val editor = RecipeEditorViewModel(RecipeRepository(dao, db.journalDao()),
+            SavedStateHandle(mapOf(Routes.ARG_RECIPE_ID to id)), SettingsRepository(context)).also { models += it }
+        val original = editor.uiState.first { !it.loading }
+        assertEquals(18, original.servings)
+        editor.onServingsDelta(2)
+        assertEquals(20, editor.uiState.value.servings)
+        val missing = original.steps.last().uid
+        editor.onRemoveStep(missing)
+        editor.applyPickedPhoto(missing, "cover:unassigned.jpg")
+        assertEquals(original.coverRef, editor.uiState.value.coverRef)
+        assertTrue(editor.uiState.value.toast.orEmpty().contains("已不存在"))
+        editor.onPublish()
+        withTimeout(10000) { editor.uiState.first { it.savedAndExit } }
+        assertEquals(20, dao.getById(id)!!.recipe.baseServings)
+    }
+
+    @Test fun measureDeepPagesAndReturnWindow(): Unit = runBlocking {
+        db.withTransaction {
+            repeat(1000) { index ->
+                db.recipeDao().insertRecipe(RecipeEntity(title = "目录" + index, updatedAt = index.toLong()))
+                db.recipeDao().insertRecipe(RecipeEntity(title = "回收站" + index, updatedAt = index.toLong(), trashedAt = 1))
+            }
+        }
+        val samples = JSONArray()
+        fun allocated() = android.os.Debug.getRuntimeStat("art.gc.bytes-allocated").toLong()
+        for ((scope, mode) in listOf(1 to "all", 3 to "trash")) {
+            val sizes = kotlinx.coroutines.channels.Channel<Int>(kotlinx.coroutines.channels.Channel.RENDEZVOUS)
+            val results = kotlinx.coroutines.channels.Channel<List<com.ezmenu.app.data.local.relation.RecipeListing>>()
+            val job = launch {
+                db.browsePages(kotlinx.coroutines.flow.flow { for (n in sizes) emit(n) }, scope = scope, mode = mode)
+                    .collect { results.send(it) }
+            }
+            var expected = emptyList<Long>()
+            for (page in 1..20) {
+                val limit = page * 40
+                var mem = allocated()
+                var start = System.nanoTime()
+                val old = db.recipeDao().browse("%", scope, mode, limit = limit + 1).first()
+                val oldMs = (System.nanoTime() - start) / 1000000
+                val oldBytes = allocated() - mem
+                start = System.nanoTime()
+                mem = allocated()
+                sizes.send(limit)
+                val current = results.receive()
+                val newMs = (System.nanoTime() - start) / 1000000
+                val newBytes = allocated() - mem
+                expected = old.map { it.recipe.id }
+                assertEquals(expected, current.map { it.recipe.id })
+                samples.put(JSONObject().put("mode", mode).put("page", page).put("windowRows", old.size)
+                    .put("incrementRows", if (page == 1) 41 else 40).put("oldMs", oldMs).put("newMs", newMs)
+                    .put("oldAllocatedBytes", oldBytes).put("newAllocatedBytes", newBytes))
+            }
+            job.cancelAndJoin()
+            val mem = allocated()
+            val start = System.nanoTime()
+            val returned = db.browsePages(kotlinx.coroutines.flow.flowOf(800), scope = scope, mode = mode).first()
+            val ms = (System.nanoTime() - start) / 1000000
+            val bytes = allocated() - mem
+            assertEquals(expected, returned.map { it.recipe.id })
+            samples.put(JSONObject().put("mode", mode).put("returnMs", ms).put("returnAllocatedBytes", bytes).put("returnRows", returned.size))
+            if (scope == 3) {
+                val trashStart = System.nanoTime()
+                val trashMemory = allocated()
+                val original = db.recipeDao().browse("%", scope, mode, limit = 10000).first()
+                samples.put(JSONObject().put("legacyTrashRows", original.size).put("legacyTrashMs", (System.nanoTime() - trashStart) / 1000000)
+                    .put("legacyTrashAllocatedBytes", allocated() - trashMemory))
+            }
+        }
+        File(context.cacheDir, "deep-pages.json").writeText(samples.toString())
+    }
+
     @Test fun exportsProduceReadableFilesWithChineseAndImages(): Unit=runBlocking {
-        val id=recipe();val graph=db.recipeDao().getById(id)!!;val snapshot=RecipeSnapshot(graph.copy(steps=graph.steps+List(35){index->StepEntity(recipeId=id,sortOrder=index+2,title="长内容步骤"+index,body="这是验证中文长内容自然分页的做法说明。".repeat(8))}),2);val exporter=RecipeExport(context)
-        val png=exporter.image(snapshot);val pdf=exporter.pdf(snapshot);val md=exporter.markdown(snapshot)
+        val id = recipe()
+        val original = db.recipeDao().getById(id)!!
+        val photo = android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.editorial_beef)
+        val portrait = android.graphics.Bitmap.createBitmap(photo, photo.width / 4, 0, photo.width / 3, photo.height)
+        val dir = File(context.filesDir, "covers").also { it.mkdirs() }
+        val source = File.createTempFile("portrait-", ".jpg", dir)
+        source.outputStream().use { portrait.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }
+        portrait.recycle()
+        photo.recycle()
+        val ref = "cover:" + source.name
+        val extra = List(35) { n -> StepEntity(recipeId = id, sortOrder = n + 2, title = "长内容步骤" + n,
+            body = "这是验证中文长内容自然分页的做法说明。".repeat(8), imageRef = when (n) {
+                0 -> ref; 1 -> "drawable:recipe_salmon_hero"; 2 -> "drawable:step_salmon_marinate"; else -> null
+            }) }
+        val graph = original.copy(recipe = original.recipe.copy(baseServings = 2, coverImageRef = ref), steps = original.steps + extra)
+        val snapshot = RecipeSnapshot(graph, 4)
+        val exporter = RecipeExport(context)
+        val log = CookLogEntity(recipeId = id, cookedAt = 1, note = "当餐心得", photosJson = JSONArray(listOf(ref)).toString())
+        val png=exporter.image(snapshot, log);val pdf=exporter.pdf(snapshot, log);val md=exporter.markdown(snapshot, log)
         assertTrue(png.length()>1000);assertTrue(pdf.readBytes().take(4).toByteArray().contentEquals("%PDF".toByteArray()))
-        java.util.zip.ZipFile(md).use{zip->val text=zip.getInputStream(zip.getEntry("recipe.md")).bufferedReader().readText();assertTrue(text.contains("300g"));assertTrue(text.contains("炖煮"))}
+        java.util.zip.ZipFile(md).use{zip->val text=zip.getInputStream(zip.getEntry("recipe.md")).bufferedReader().readText();assertTrue(text.contains("1200g"));assertTrue(text.contains("4 人份"));assertTrue(text.substringAfter("长内容步骤0").substringBefore("长内容步骤1").contains("![料理图片]")); assertTrue(text.substringAfter("当餐心得").substringBefore("## 食材").contains("![料理图片]"))}
+        md.copyTo(File(context.cacheDir, "studio-export.zip"), overwrite = true)
+        source.delete()
         png.copyTo(File(context.cacheDir,"studio-export.png"),overwrite=true);pdf.copyTo(File(context.cacheDir,"studio-export.pdf"),overwrite=true)
     }
 }

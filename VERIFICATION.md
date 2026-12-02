@@ -1,5 +1,63 @@
 # 旬食 · EzMenu 验证记录
 
+## 2026-12-02 · 1.2 投入使用前验收
+
+当前源码及交付 APK 均为 **1.2 / versionCode 4**。本节对应 [1.2 安装包与清单](https://github.com/FelixWeekly/EzMenu/releases/tag/v1.2)，下方日期更早的章节保留当时使用的包名、用例数与结果。应用依然离线运行，数据库维持 v2 以及原有的 1→2 迁移。
+
+本节引用的摘要和日志随源码保存在 `docs/verification/1.2/`。完整截图与导出样本可从 [1.2 验收证据包](https://github.com/FelixWeekly/EzMenu/releases/download/v1.2/EzMenu-1.2-validation.zip) 下载。下方历史章节中的 `build/`、`shots/` 路径供本地复现时查阅。
+
+### 档案与个人照片
+
+- 导出、预检和恢复共用解压容量规则，总计 512 MiB、单张照片 32 MiB、清单 8 MiB、最多 30,000 项。旧格式 2 继续支持。结构化数据按行处理，照片分块校验。超限或缺少必要照片时，保留已经存在的本地导出文件。
+- 档案收录正式食谱、回收站、草稿及历史手记仍引用的照片。活动会话独占的照片单独用于本机故障回滚，用户导出的恢复前副本仅包含可恢复档案引用的照片。“备份与恢复”提供导出上一次恢复前副本的入口，并说明替换时机及计时边界。
+- 跨设备样本包含 400 篇手记、403 个独立媒体文件，以及 43,685,506 字节的 `data.json`。测试比较源端与目标端压缩包 SHA-256，恢复后核对历史步骤、手记正文、照片字节、回收站和偏好，再取回恢复前副本。规模测试以确定性字节文件验证媒体完整性，真实照片的显示和排版另用图片样本检查。[跨设备结果](docs/verification/1.2/cross-device.json)
+
+在 Android 8 和 Android 17 的系统文件选择器中分别走完了误恢复流程。先导入有 400 篇手记的档案，再确认导入另一份有效的空档案，从应用的“导出恢复前副本”保存文件并重新选取。界面预检数依次为 400、0、400。独立解包比较了所有表、偏好和 403 个媒体文件的哈希。[Android 8 误恢复记录](docs/verification/1.2/restore-user-copy.json) · [Android 17 误恢复记录](docs/verification/1.2/restore-user-copy37.json)
+
+对启用 R8 的 Release 另做了同一路径的运行检查，使用 API 26 模拟器。仅对临时测试副本附加本项目 Debug 签名以供安装，逐一比较 Release 原件中的 165 个 ZIP 条目，内容完全一致。Release 测试副本同样完成 400 → 0 → 400 的系统选档、导出和恢复。[Release 运行结果](docs/verification/1.2/r8-restore-user-copy.json) · [载荷核对](docs/verification/1.2/r8-payload.json)
+
+### 从写食谱到下一次下厨
+
+| 用户场景 | 本轮检查 |
+|---|---|
+| 写标签、从草稿继续 | 逐次输入“快手”“，”“晚餐”，粘贴含重复标签的原文，离开后从首页继续编写，再删除、暂存并核对正式标签。 |
+| 给第 2 步配图 | 保持系统文件选择器在前台，终止测试应用进程后选图返回。核对新旧 PID、持久化草稿和图片引用。只有第 2 步得到图片。另覆盖选图目标已删除时的反馈。[系统选图证据](docs/verification/1.2/picker-restart.json) |
+| 份量与分享 | 编辑一份原有 18 人份食谱并保存为 20 人份。从详情把原方 2 人份改成 4 人份，重建页面，从分享页实际生成并保存卡片、PDF 和 Markdown。600 克主料显示为 1200 克。烹饪中的分享读取该会话快照，手记使用当餐快照。[导出内容核对](docs/verification/1.2/export-checks.json) |
+| 两个步骤同时计时 | 通知显示菜名与步骤名。检查两条通知分别定位、结束后回到既有手记、拒绝权限时前台计时仍结束。系统通知栏探针在锁屏唤醒后冷启动进入第 1 步，退到后台后点另一条进入第 2 步。另重放已放弃会话的旧提醒，正在做的新一餐仍停留在自己的第 1 步。系统进入 Asleep 后启动两步计时，两条通知均到达，送达时模拟器仍为 Asleep。[息屏计时](docs/verification/1.2/screen-off-timers.json)[系统通知点击](docs/verification/1.2/system-notifications.json) |
+| 再做一道内置菜 | 依据来源标识查找个人副本，从原菜可看上次心得并进入个人版本。测试覆盖副本改名、回收站、永久删除，以及历史快照独立保存。 |
+| 首次使用与缺料采购 | 验证空库的两个入口、收藏为空、搜索无结果及对应返回动作。缺料清单折叠时仍可复制全部缺项，核对系统剪贴板，食材匹配结果使用“食材种类已齐”。 |
+| 导出长食谱 | 检查含三张步骤图、竖拍封面和手记成品照的中文长食谱。逐页渲染了 10 页 PDF，核对所有图片绘制比例、跨页步骤图标题、5 处 Markdown 图片引用和卡片裁切。[PDF 逐页缩略图](docs/verification/1.2/export-contact.jpg) · [分享卡](docs/verification/1.2/card-review.png) |
+
+### 构建、设备与显示
+
+| 检查 | 本轮结果 |
+|---|---|
+| JVM 与静态检查 | 26 项单测通过，零失败、零跳过。Debug Lint 为 0 错误、2 条现有 OldTargetApi 提示。[单测](docs/verification/1.2/verification.json) · [Lint](docs/verification/1.2/lint-results-debug.xml) |
+| APK | Debug、设备测试 APK 和启用 R8 的 Release 构建成功。交付工具重新读取两个 APK 的清单、核对签名，并对复制后的文件再次计算 SHA-256。[构建记录](docs/verification/1.2/handoff-build.log) · [打包记录](docs/verification/1.2/package-final.log) |
+| Android 8 / API 26 | 51 项设备回归全部通过，另通过跨进程重启检查。[设备结果](docs/verification/1.2/passed-suite26.txt) · [重启结果](docs/verification/1.2/restart26.txt) |
+| Android 17 / API 37.2、16 KiB 页 | 51 项设备回归全部通过，另通过跨进程重启与权限拒绝检查。[设备结果](docs/verification/1.2/passed-suite37.txt) · [重启结果](docs/verification/1.2/restart37.txt) · [权限拒绝结果](docs/verification/1.2/denied37.txt) |
+| 显示 | 360、412、840dp 的浅色和深色，加上 360dp 的 200% 字体浅深色。主流程 8 组、88 张截图，采购推荐 8 组、24 张截图。核对实际宽度、关键操作、截图和可读性。[主流程矩阵](docs/verification/1.2/layout-results.json) · [采购矩阵](docs/verification/1.2/pantry-results.json) |
+
+实际设备为上述两台隔离模拟器。系统选图、文档选择、通知栏点击和进程重建使用了 Android 系统组件。尚无物理手机或厂商锁屏省电策略的实测数据；中文标签通过逐段输入验证，未涵盖各家第三方输入法。Android 系统云备份及商店分发均未执行。
+
+### 深翻页
+
+在固定库中分别放入 1,000 道个人食谱和 1,000 道回收站食谱，逐页核对顺序与旧查询一致。界面另用 1,000 道食谱和 5,000 篇手记实际滚动。每页展示 40 项，额外 1 项判断还有没有下一页。第 20 页旧查询取 801 项，增量追加取 40 项。返回时重新读取当前窗口，使页面能定位原条目。
+
+| 模拟器 | 食谱首屏，旧 / 新 | 食谱第 20 页，旧 / 新 | 回收站第 20 页，旧 / 新 | 点击详情后返回原位置 |
+|---|---|---|---|---|
+| API 26 | 13 / 7 ms | 12 / 4 ms | 17 / 5 ms | 266 ms，条目纵坐标 226 → 226 |
+| API 37 | 13 / 4 ms | 37 / 7 ms | 22 / 7 ms | 344 ms，条目纵坐标 1038 → 1038 |
+
+食谱第 20 页的进程分配计数差值，API 26 约为 4.05 MiB / 80 KiB，API 37 约为 4.38 MiB / 96 KiB。采样包含同进程其他活动，个别计数器差值出现负数，没有据此推算峰值内存或真机性能。旧回收站查询在这个样本中一次返回 1,000 项。各次读数见 [API 26 查询](docs/verification/1.2/5580-deep-pages.json)、[API 37 查询](docs/verification/1.2/5582-deep-pages.json)、[API 26 返回定位](docs/verification/1.2/5580-deep-scroll.json) 和 [API 37 返回定位](docs/verification/1.2/5582-deep-scroll.json)。
+
+### 工程与交付
+
+正式页面沿用持久化烹饪会话。旧的独立倒计时 ViewModel 等无调用实现已清理，有业务意义的断言迁到当前仓储或实际 UI。食谱和回收站按页读取新增卡片，数据失效后重建当前查询窗口。关于页和 README 与 Android 备份规则对齐，包括手动导出、受系统设置控制的云备份和设备迁移。
+
+预览 APK 使用 Debug 签名。未签名 Release 已启用 R8，正式分发需要所有者签名。旧 2.0 作品包实际为 versionName 2.0.0 / versionCode 2；新版本沿用当前源码的版本线，versionCode 4 高于旧包。交付清单逐包记录包名、版本、类型、签名及哈希，并记录 Git 基准提交和实际构建输入指纹。[构建清单](https://github.com/FelixWeekly/EzMenu/releases/download/v1.2/manifest.json) · [SHA-256](https://github.com/FelixWeekly/EzMenu/releases/download/v1.2/SHA256SUMS.txt) · [随包验收摘要](https://github.com/FelixWeekly/EzMenu/releases/download/v1.2/verification.json)
+
+
 ## 2026-12-01 从找菜到再做一次
 
 - 搜索灵感食谱时直接展示结果。清除搜索后，原来选好的食材仍在。首页的继续下厨入口显示菜名与步骤，切换步骤后也能查看仍在运行或已经到时的计时。最后一步仍有计时时可以选择继续做或结束并记手记。

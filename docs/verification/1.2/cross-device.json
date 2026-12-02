@@ -1,0 +1,10 @@
+{
+  "source": "emulator-5580",
+  "target": "emulator-5582",
+  "archiveSha256": "72c0d3396dc9030d09aaa7c9074ec352ee5699e2e78cf9acc69d4f2af677db7c",
+  "targetSha256": "72c0d3396dc9030d09aaa7c9074ec352ee5699e2e78cf9acc69d4f2af677db7c",
+  "archiveBytes": 512594,
+  "dataJsonBytes": 43685506,
+  "photos": 403,
+  "receiverResult": "com.ezmenu.app.ArchiveAcceptanceTest:.\r\n\r\nTime: 15.254\r\n\r\nOK (1 test)"
+}

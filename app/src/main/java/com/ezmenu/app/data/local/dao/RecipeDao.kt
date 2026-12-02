@@ -34,9 +34,12 @@ interface RecipeDao {
              OR EXISTS(SELECT 1 FROM recipe_tags rt JOIN tags t ON t.id=rt.tagId WHERE rt.recipeId=r.id AND t.name LIKE :pattern ESCAPE '\'))
         ORDER BY CASE WHEN :sort='time' THEN r.cookTimeMinutes END ASC,
         CASE WHEN :sort='cooked' THEN (SELECT MAX(cookedAt) FROM cook_logs c WHERE c.recipeId=r.id AND c.source='USER') END DESC,
-        r.updatedAt DESC,r.id DESC LIMIT :limit
+        r.updatedAt DESC,r.id DESC LIMIT :limit OFFSET :offset
     """)
-    fun browse(pattern: String, scope: Int = 1, mode: String = "all", category: String = "", sort: String = "updated", limit: Int = 40): Flow<List<com.ezmenu.app.data.local.relation.RecipeListing>>
+    fun browse(pattern: String, scope: Int = 1, mode: String = "all", category: String = "", sort: String = "updated", limit: Int = 40, offset: Int = 0): Flow<List<com.ezmenu.app.data.local.relation.RecipeListing>>
+
+    @Query("SELECT id FROM recipes WHERE sourceKey=:key AND trashedAt IS NULL AND isDraft=0 LIMIT 1")
+    fun publishedCopy(key: String): Flow<Long?>
 
     @Query("SELECT * FROM recipes WHERE sourceKey=:key LIMIT 1") suspend fun findSource(key: String): RecipeEntity?
     @Query("UPDATE recipes SET trashedAt=:time WHERE id=:id AND origin!='BUILTIN'") suspend fun trash(id: Long, time: Long?)

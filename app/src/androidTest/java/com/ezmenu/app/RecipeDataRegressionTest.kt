@@ -16,8 +16,7 @@ import com.ezmenu.app.data.repository.RecipeRepository
 import com.ezmenu.app.data.repository.SettingsRepository
 import com.ezmenu.app.domain.searchPattern
 import com.ezmenu.app.navigation.Routes
-import com.ezmenu.app.ui.screens.cooking.CookingViewModel
-import com.ezmenu.app.ui.screens.detail.RecipeDetailViewModel
+import com.ezmenu.app.data.repository.CookingSessionRepository
 import com.ezmenu.app.ui.screens.editor.RecipeEditorViewModel
 import com.ezmenu.app.util.CoverReferences
 import com.ezmenu.app.util.ImageStorage
@@ -170,42 +169,26 @@ class RecipeDataRegressionTest {
         assertTrue(repo.observeSuggestions(emptyList()).first().isEmpty())
     }
 
-    @Test fun detailUsesPreferenceThenKeepsManualSelectionAndCookingRecordsItOnce() = runBlocking {
+    @Test fun sessionKeepsSelectedServingsAndRecordsCompletionOnce() = runBlocking {
         val id = createRecipe()
-        val handle = SavedStateHandle(mapOf<String, Any>(Routes.ARG_RECIPE_ID to id))
-        val detail = RecipeDetailViewModel(repo, handle, settings).also { models += it }
-        assertEquals(4, withTimeout(10_000) { detail.uiState.first { !it.loading } }.servings)
-        detail.onServingsDelta(-1)
+        val sessions = CookingSessionRepository(db, CookingSessionRepository.clock(context))
+        val chosen = settings.defaultServings.first() - 1
+        val active = sessions.start(id, chosen, startStep = 99)
         settings.setDefaultServings(1)
-        assertEquals(3, withTimeout(10_000) { detail.uiState.first { it.servings == 3 } }.servings)
-        assertEquals(3, handle.get<Int>("selectedServings"))
-        val cook = CookingViewModel(repo, settings,
-            SavedStateHandle(mapOf<String, Any>(Routes.ARG_RECIPE_ID to id, Routes.ARG_SERVINGS to 3, Routes.ARG_START_STEP to 99))).also { models += it }
-        val state = withTimeout(10_000) { cook.uiState.first { !it.loading } }
-        assertEquals(0, state.stepIndex)
-        assertEquals(3, state.servings)
-        cook.onNextStep()
-        cook.onNextStep()
-        withTimeout(10_000) { cook.uiState.first { it.finished } }
-        cook.onNextStep()
+        assertEquals(0, active.stepIndex)
+        assertEquals(chosen, sessions.start(id, 1).servings)
+        val entry = sessions.complete(active.id)
+        assertEquals(entry, sessions.complete(active.id))
+        assertEquals(chosen, db.journalDao().entry(entry)!!.servings)
         assertEquals(1, db.recipeDao().observeCookLogCount().first())
-        val cursor = db.openHelper.readableDatabase.query("SELECT servings FROM cook_logs")
-        cursor.use { assertTrue(it.moveToFirst()); assertEquals(3, it.getInt(0)) }
     }
 
-    @Test fun emptyMissingAndLegacyCookingRoutesAreSafe() = runBlocking {
-        val empty = createRecipe(emptySteps = true)
-        for (id in listOf(empty, 99999L)) {
-            val vm = CookingViewModel(repo, settings, SavedStateHandle(mapOf<String, Any>(Routes.ARG_RECIPE_ID to id))).also { models += it }
-            val state = withTimeout(10_000) { vm.uiState.first { !it.loading } }
-            assertNotNull(state.error)
-            assertNull(state.currentStep)
-            vm.onNextStep()
-            assertFalse(vm.uiState.value.finished)
+    @Test fun emptyAndMissingRecipesCannotStartACookingSession() = runBlocking {
+        val sessions = CookingSessionRepository(db, CookingSessionRepository.clock(context))
+        for (id in listOf(createRecipe(emptySteps = true), 99999L)) {
+            assertTrue(runCatching { sessions.start(id, 4) }.isFailure)
+            assertNull(sessions.recoverCurrent())
         }
-        val valid = createRecipe()
-        val legacy = CookingViewModel(repo, settings, SavedStateHandle(mapOf<String, Any>(Routes.ARG_RECIPE_ID to valid, Routes.ARG_SERVINGS to -1))).also { models += it }
-        assertEquals(4, withTimeout(10_000) { legacy.uiState.first { !it.loading } }.servings)
         assertEquals(0, db.recipeDao().observeCookLogCount().first())
     }
 

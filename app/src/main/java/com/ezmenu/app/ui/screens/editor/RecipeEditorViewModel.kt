@@ -81,9 +81,10 @@ data class EditorUiState(
     val loading: Boolean = true,
     val groups: List<IngredientGroupEntity> = listOf(IngredientGroupEntity(id=-1,recipeId=0,name="备料清单")),
     val category: String = "家常菜",
-    val tags: List<String> = emptyList(),
+    val tagText: String = "",
     val autosavedAt: Long = 0,
 ) {
+    val tags: List<String> get() = tagText.split('，', ',', '、').map(String::trim).filter(String::isNotEmpty).distinct()
     val canDecrementServings: Boolean
         get() = ServingsRules.canDecrement(servings, ServingsRules.EDITOR_RANGE)
     val canIncrementServings: Boolean
@@ -179,7 +180,7 @@ class RecipeEditorViewModel(
                 recipeId = id,
                 groups = graph.groups.ifEmpty { listOf(IngredientGroupEntity(id=-1,recipeId=0,name="备料清单")) },
                 category = recipe.category,
-                tags = graph.orderedTags.map { it.name },
+                tagText = graph.orderedTags.joinToString("，") { it.name },
                 title = recipe.title,
                 story = recipe.story.ifBlank { recipe.subtitle },
                 coverRef = recipe.coverImageRef,
@@ -250,7 +251,7 @@ class RecipeEditorViewModel(
         state.copy(ingredients=state.ingredients.filter{it.name.isNotBlank()}+rows.map{it.copy(uid=nextUid())},batchSheetVisible=false,batchText="")
     }
     fun onCategoryChange(value: String)=_uiState.update{it.copy(category=value)}
-    fun onTagsChange(value: String)=_uiState.update{it.copy(tags=value.split('，',',','、').map{n->n.trim()}.filter{n->n.isNotBlank()}.distinct())}
+    fun onTagsChange(value: String) = _uiState.update { it.copy(tagText = value) }
     fun onAddGroup(name: String)=_uiState.update{it.copy(groups=it.groups+IngredientGroupEntity(id=-nextUid()-100,recipeId=0,name=name.ifBlank{"食材分组"},sortOrder=it.groups.size))}
     fun onGroupName(id: Long,name: String)=_uiState.update{it.copy(groups=it.groups.map{g->if(g.id==id)g.copy(name=name)else g})}
     fun onAddIngredientToGroup(id: Long)=_uiState.update{it.copy(ingredients=it.ingredients+EditableIngredient(nextUid(),groupId=id))}
@@ -268,6 +269,18 @@ class RecipeEditorViewModel(
     }
 
     fun onCoverChange(ref: String?) = _uiState.update { it.copy(coverRef = ref) }
+
+    suspend fun applyPickedPhoto(stepId: Long?, ref: String) {
+        uiState.first { !it.loading }
+        _uiState.update { state ->
+            when {
+                state.loadError != null -> state.copy(toast = "食谱无法读取，配图未更改")
+                stepId == null -> state.copy(coverRef = ref)
+                state.steps.none { it.uid == stepId } -> state.copy(toast = "该步骤已不存在，配图未更改")
+                else -> state.copy(steps = state.steps.map { if (it.uid == stepId) it.copy(imageRef = ref) else it })
+            }
+        }
+    }
 
     fun onCoverImportFailed() = _uiState.update { it.copy(toast = "封面导入失败，请重新选择图片") }
 

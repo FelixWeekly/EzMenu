@@ -1,5 +1,7 @@
 # EzMenu 2.0 implementation
 
+Historical implementation checklist. See [current verification](VERIFICATION.md) for the present distribution.
+
 Approved: offline private cookbook, warm editorial light/dark design, personal journal and immutable cooking snapshots.
 
 - [x] Database v2 + migration + snapshots + honest seed

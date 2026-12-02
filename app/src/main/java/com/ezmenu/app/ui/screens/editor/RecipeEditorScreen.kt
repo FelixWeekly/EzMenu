@@ -16,6 +16,8 @@ import com.ezmenu.app.ui.icons.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.ezmenu.app.domain.ServingsRules
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -36,7 +38,7 @@ import kotlinx.coroutines.flow.first
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val feedback=LocalStudioFeedback.current
     val context=LocalContext.current;val scope=rememberCoroutineScope { kotlinx.coroutines.Dispatchers.Main.immediate }
-    var importBusy by remember{mutableStateOf(false)};var imageStep by remember{mutableStateOf<Long?>(null)}
+    var importBusy by remember{mutableStateOf(false)};var imageStep by rememberSaveable{mutableStateOf<Long?>(null)}
     var discard by remember{mutableStateOf(false)};var timerStep by remember{mutableStateOf<Long?>(null)}
     var timerText by remember{mutableStateOf("")};var batchPreview by remember{mutableStateOf<List<EditableIngredient>?>(null)}
     val large=LocalDensity.current.fontScale>1.3f
@@ -54,8 +56,17 @@ import kotlinx.coroutines.flow.first
     BackHandler(onBack=back)
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.GetContent()){uri->if(uri!=null)scope.launch{importBusy=true;try{
         val ref=ImageStorage.copyIntoAppStorage(context,uri)
-        if(ref==null)viewModel.onCoverImportFailed() else imageStep?.let{id->viewModel.onStepChange(id){it.copy(imageRef=ref)}}?:viewModel.onCoverChange(ref)
+        if(ref==null)viewModel.onCoverImportFailed() else viewModel.applyPickedPhoto(imageStep, ref)
     }finally{importBusy=false}}}
+    fun pickPhoto(step: Long?) {
+        if (!enabled) return
+        scope.launch {
+            if (viewModel.flushDraft()) {
+                imageStep = step
+                picker.launch("image/*")
+            }
+        }
+    }
     val lifecycle=androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(state.savedResult){state.savedResult?.let{result ->
         lifecycle.currentStateFlow.first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) }
@@ -72,7 +83,7 @@ import kotlinx.coroutines.flow.first
                     Spacer(Modifier.height(10.dp))
                     EditorField(state.story,viewModel::onStoryChange,Modifier.fillMaxWidth(),label={Text("简介")},minLines=2,enabled=enabled)
                 }
-                val cover: @Composable (Modifier)->Unit={m->Box(m.clip(RoundedCornerShape(12.dp)).clickable(enabled=enabled){imageStep=null;picker.launch("image/*")}){
+                val cover: @Composable (Modifier)->Unit={m->Box(m.clip(RoundedCornerShape(12.dp)).clickable(enabled=enabled){pickPhoto(null)}){
                     EzPhoto(state.coverRef,"食谱封面",Modifier.fillMaxSize(),placeholderLabel=state.title)
                     Surface(Modifier.align(Alignment.BottomEnd).padding(6.dp),shape=RoundedCornerShape(8.dp),color=MaterialTheme.colorScheme.surface.copy(alpha=.9f)){
                         Box(Modifier.padding(7.dp)){MsIcon(MsGlyph.PhotoCamera,contentDescription="选择封面",tint=MaterialTheme.colorScheme.primary)}
@@ -83,15 +94,15 @@ import kotlinx.coroutines.flow.first
                 }
                 if(importBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
                 HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.3f))
-                if(large){EditorField(state.category,viewModel::onCategoryChange,Modifier.fillMaxWidth(),label={Text("分类")},singleLine=true,enabled=enabled);EditorField(state.tags.joinToString("，"),viewModel::onTagsChange,Modifier.fillMaxWidth(),label={Text("标签")},enabled=enabled)}
+                if(large){EditorField(state.category,viewModel::onCategoryChange,Modifier.fillMaxWidth(),label={Text("分类")},singleLine=true,enabled=enabled);EditorField(state.tagText,viewModel::onTagsChange,Modifier.fillMaxWidth(),label={Text("标签")},enabled=enabled)}
                 else Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
                     EditorField(state.category,viewModel::onCategoryChange,Modifier.weight(1f),label={Text("分类")},singleLine=true,enabled=enabled)
-                    EditorField(state.tags.joinToString("，"),viewModel::onTagsChange,Modifier.weight(1f),label={Text("标签")},enabled=enabled)
+                    EditorField(state.tagText,viewModel::onTagsChange,Modifier.weight(1f),label={Text("标签")},enabled=enabled)
                 }
-                if(large){EditorField(state.cookMinutes.toString(),{viewModel.onCookMinutesChange(it.toIntOrNull()?.coerceIn(0,1440)?:0)},Modifier.fillMaxWidth(),label={Text("耗时（分钟）")},singleLine=true);ServingsControl(state.servings,{viewModel.onServingsDelta(it-state.servings)})}
+                if(large){EditorField(state.cookMinutes.toString(),{viewModel.onCookMinutesChange(it.toIntOrNull()?.coerceIn(0,1440)?:0)},Modifier.fillMaxWidth(),label={Text("耗时（分钟）")},singleLine=true);ServingsControl(state.servings,{viewModel.onServingsDelta(it-state.servings)}, range = ServingsRules.EDITOR_RANGE)}
                 else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
                     EditorField(state.cookMinutes.toString(),{viewModel.onCookMinutesChange(it.toIntOrNull()?.coerceIn(0,1440)?:0)},Modifier.weight(1f),label={Text("耗时（分钟）")},singleLine=true)
-                    ServingsControl(state.servings,{viewModel.onServingsDelta(it-state.servings)})
+                    ServingsControl(state.servings,{viewModel.onServingsDelta(it-state.servings)}, range = ServingsRules.EDITOR_RANGE)
                 }
             }}
             item{SectionTitle("食材与用量",action={TextButton(viewModel::onOpenBatchSheet){Text("批量录入")}})}
@@ -116,7 +127,7 @@ import kotlinx.coroutines.flow.first
                 EditorField(step.body,{v->viewModel.onStepChange(step.uid){it.copy(body=v)}},Modifier.fillMaxWidth().testTag("step-body"),label={Text("具体做法")},minLines=3)
                 EditorField(step.noteText,{v->viewModel.onStepChange(step.uid){it.copy(noteText=v)}},Modifier.fillMaxWidth(),label={Text("步骤备注")})
                 if(step.imageRef!=null)EzPhoto(step.imageRef,"步骤配图",Modifier.fillMaxWidth().aspectRatio(1.6f))
-                TextButton({imageStep=step.uid;picker.launch("image/*")},enabled=!importBusy){Text("步骤配图")}
+                TextButton({pickPhoto(step.uid)},enabled=!importBusy){Text("步骤配图")}
                 TextButton({timerStep=step.uid;timerText=step.timerSeconds?.toString().orEmpty()}){Text(step.timerSeconds?.let{"计时 "+it+" 秒"}?:"添加计时")}
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
                     StudioAction(MsGlyph.ArrowUpward,"上移",{viewModel.onMoveStep(step.uid,-1)})

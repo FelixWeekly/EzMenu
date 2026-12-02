@@ -1,0 +1,9 @@
+{
+  "beforeColdTap": null,
+  "afterColdTap": "16859",
+  "afterBackgroundTap": "16859",
+  "firstStep": 1,
+  "secondStep": 2,
+  "lockWake": true,
+  "abandonedReminderPreservedNewSession": true
+}

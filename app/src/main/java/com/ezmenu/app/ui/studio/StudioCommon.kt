@@ -120,12 +120,12 @@ val StudioMargin = 20.dp
         }
     }
 }
-@Composable fun ServingsControl(servings: Int,onChange: (Int)->Unit,modifier: Modifier=Modifier) {
+@Composable fun ServingsControl(servings: Int,onChange: (Int)->Unit,modifier: Modifier=Modifier, range: IntRange = com.ezmenu.app.domain.ServingsRules.DETAIL_RANGE) {
     Surface(modifier,shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surfaceContainerLow){
         Row(verticalAlignment=Alignment.CenterVertically){
-            IconButton({onChange((servings-1).coerceAtLeast(1))},enabled=servings>1){MsIcon(MsGlyph.Remove,size=18.dp,contentDescription="减少份量")}
+            IconButton({onChange((servings-1).coerceAtLeast(range.first))},enabled=servings>range.first){MsIcon(MsGlyph.Remove,size=18.dp,contentDescription="减少份量")}
             Text(servings.toString()+" 人份",style=MaterialTheme.typography.labelLarge)
-            IconButton({onChange((servings+1).coerceAtMost(10))},enabled=servings<10){MsIcon(MsGlyph.Add,size=18.dp,contentDescription="增加份量")}
+            IconButton({onChange((servings+1).coerceAtMost(range.last))},enabled=servings<range.last){MsIcon(MsGlyph.Add,size=18.dp,contentDescription="增加份量")}
         }
     }
 }

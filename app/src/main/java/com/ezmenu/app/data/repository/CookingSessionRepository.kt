@@ -104,6 +104,13 @@ class CookingSessionRepository(
         dao.timers(s.id).forEach { dao.saveTimer(it.copy(state="PAUSED",deadlineElapsed=null,bootCount=clock.bootCount())) }
         return recovered
     }
+    suspend fun openReminder(id: String, index: Int): Boolean = db.withTransaction {
+        val session = dao.active() ?: return@withTransaction false
+        if (session.id != id || index !in RecipeSnapshot.decode(session.snapshot).graph.steps.indices) return@withTransaction false
+        dao.saveSession(session.copy(stepIndex = index))
+        true
+    }
+
     suspend fun confirmResume(id: String) { dao.setStatus(id,"ACTIVE") }
     suspend fun step(id: String, index: Int) {
         val s = requireNotNull(dao.session(id)); val count=RecipeSnapshot.decode(s.snapshot).graph.steps.size
@@ -141,7 +148,13 @@ class CookingSessionRepository(
                 dao.saveTimer(it.copy(state = "DONE", remainingMillis = 0, deadlineElapsed = null))
             }
         }
-        finished.forEach { alarms?.notifyDone(it) }
+        if (alarms != null) finished.groupBy { it.sessionId }.forEach { (id, timers) ->
+            val session = dao.session(id) ?: return@forEach
+            val graph = RecipeSnapshot.decode(session.snapshot).graph
+            timers.forEach { timer ->
+                graph.orderedSteps.getOrNull(timer.stepIndex)?.let { alarms.notifyDone(timer, graph.recipe.title, it.title) }
+            }
+        }
     }
     suspend fun complete(id: String): Long {
         val result=db.withTransaction {

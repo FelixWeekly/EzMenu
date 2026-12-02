@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.ezmenu.app.domain.QuantityFormatterTest" tests="13" skipped="0" failures="0" errors="0" timestamp="2026-12-01T16:14:05.001Z" hostname="LAPTOP-EPHHHDUB" time="0.454">
+  <properties/>
+  <testcase name="基准份量不是 2 时也正确 - 原型把除以 2 写死了" classname="com.ezmenu.app.domain.QuantityFormatterTest" time="0.212"/>
+  <testcase name="半个规则 - 量词单位的 0-5 显示为半" classname="com.ezmenu.app.domain.QuantityFormatterTest" time="0.039"/>
+  <testcase name="基准份量为 0 或负数时优雅降级" classname="com.ezmenu.app.domain.QuantityFormatterTest" time="0.001"/>
+  <testcase name="按克计的食材 - 整数克不带小数点" classname="com.ezmenu.app.domain.QuantityFormatterTest" time="0.003"/>
+  <testcase name="无克重信息时不追加括号提示" classname="com.ezmenu.app.domain.QuantityFormatterTest" time="0.084"/>
+  <testcase name="详情页份量夹紧到 1 到 10" classname="com.ezmenu.app.domain.QuantityFormatterTest" time="0.047"/>
+  <testcase name="度量单位的小数 - 不得把 7-5 ml 写成半 ml" classname="com.ezmenu.app.domain.QuantityFormatterTest" time="0.002"/>
+  <testcase name="三文鱼排 - 各份量下的块数与克重" classname="com.ezmenu.app.domain.QuantityFormatterTest" time="0.001"/>
+  <testcase name="浮点噪声 - 不产生 7-500000001 这类尾巴" classname="com.ezmenu.app.domain.QuantityFormatterTest" time="0.008"/>
+  <testcase name="加减按钮的可用性边界与设计稿一致" classname="com.ezmenu.app.domain.QuantityFormatterTest" time="0.0"/>
+  <testcase name="不可换算项 - 原样返回 rawDisplay 且不出现 null 或 NaN" classname="com.ezmenu.app.domain.QuantityFormatterTest" time="0.015"/>
+  <testcase name="量词单位 - 枝" classname="com.ezmenu.app.domain.QuantityFormatterTest" time="0.001"/>
+  <testcase name="编辑页份量夹紧到 1 到 20" classname="com.ezmenu.app.domain.QuantityFormatterTest" time="0.004"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

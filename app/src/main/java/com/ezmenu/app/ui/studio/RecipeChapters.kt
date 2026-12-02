@@ -59,11 +59,10 @@ import kotlinx.coroutines.flow.map
     }
 }
 
-@Composable fun RecipeChapter(id: Long,onBack: ()->Unit,onEdit: (Long?)->Unit,onCook: (Long,Int)->Unit,onEntry: (Long)->Unit,onShare: (Long)->Unit) {
+@Composable fun RecipeChapter(id: Long,onBack: ()->Unit,onEdit: (Long?)->Unit,onCook: (Long,Int)->Unit,onEntry: (Long)->Unit,onShare: (Long,Int,String?)->Unit, onOpenCopy: (Long)->Unit) {
     val wide=LocalWindowInfo.current.containerSize.width / LocalDensity.current.density >= 840f
     val s=LocalStudio.current;val scope=rememberCoroutineScope { kotlinx.coroutines.Dispatchers.Main.immediate }
     val graph by remember(id) { s.database.recipeDao().observeById(id).map { Result.success(it) } }.collectAsStateWithLifecycle(null)
-    val latest by remember(id){s.journalRepository.latest(id)}.collectAsStateWithLifecycle(null)
     var n by rememberSaveable(id){mutableIntStateOf(0)};var checked by rememberSaveable(id){mutableStateOf(listOf<Long>())}
     var message by remember{mutableStateOf<String?>(null)};var deleting by remember{mutableStateOf(false)}
     LaunchedEffect(id){if(n==0)n=s.settingsRepository.defaultServings.first()}
@@ -77,6 +76,11 @@ import kotlinx.coroutines.flow.map
         return
     }
     val r=g.recipe;val built=r.origin=="BUILTIN"
+    val personalCopy by remember(r.sourceKey, built) {
+        if (built) s.database.recipeDao().publishedCopy("copy:" + r.sourceKey) else kotlinx.coroutines.flow.flowOf(null)
+    }.collectAsStateWithLifecycle(null)
+    val historyId = personalCopy ?: id
+    val latest by remember(historyId) { s.journalRepository.latest(historyId) }.collectAsStateWithLifecycle(null)
     val current by remember { s.cookingSessions.active() }.collectAsStateWithLifecycle(null)
     val currentSnapshot = remember(current?.snapshot) { current?.let { RecipeSnapshot.decode(it.snapshot) } }
     val sameRecipe = current?.recipeId == id || (built && currentSnapshot?.graph?.recipe?.sourceKey == "copy:" + r.sourceKey)
@@ -118,7 +122,8 @@ import kotlinx.coroutines.flow.map
             Button({cooking()},Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp),enabled=!opening && n > 0 && detail.steps.isNotEmpty()){
                 MsIcon(MsGlyph.PlayCircle);Spacer(Modifier.width(8.dp));Text(if(detail.steps.isEmpty())"暂无烹饪步骤" else if (sameRecipe) "继续烹饪" else "开始烹饪")
             }
-            if(built)OutlinedButton({scope.launch{val copy=personal();onEdit(copy)}},Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(14.dp)){MsIcon(MsGlyph.Add);Spacer(Modifier.width(8.dp));Text("收录食谱")}
+            if (personalCopy != null) OutlinedButton({ personalCopy?.let(onOpenCopy) }, Modifier.fillMaxWidth()) { Text("查看我的版本") }
+            else if(built)OutlinedButton({scope.launch{val copy=personal();onEdit(copy)}},Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(14.dp)){MsIcon(MsGlyph.Add);Spacer(Modifier.width(8.dp));Text("收录食谱")}
             latest?.let{log->Surface(shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.surfaceContainerLow){
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("上次下厨",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary);Text(dateLabel(log.cookedAt),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
@@ -134,7 +139,7 @@ import kotlinx.coroutines.flow.map
         StudioTopBar(if(built)"内置食谱" else "食谱详情",onBack,actions={
             if(!built)FavoriteAction(r.isFavorite){scope.launch{s.recipeRepository.setFavorite(id,!r.isFavorite)}}
             StudioAction(MsGlyph.HistoryEdu,"编辑",{scope.launch{onEdit(personal())}})
-            StudioAction(MsGlyph.Share,"分享",{onShare(id)})
+            StudioAction(MsGlyph.Share,"分享",{onShare(id, servings, resumed?.id)}, enabled = resumed != null || n > 0)
         })
         LazyColumn(Modifier.testTag("recipe-content"),contentPadding=PaddingValues(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
             item { if(wide) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
@@ -181,13 +186,13 @@ import kotlinx.coroutines.flow.map
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable fun CookingChapter(recipeId: Long,servings: Int,onBack: ()->Unit,onComplete: (Long)->Unit) {
+@Composable fun CookingChapter(recipeId: Long,servings: Int,onBack: ()->Unit,onComplete: (Long)->Unit, existingSessionId: String? = null) {
     val s=LocalStudio.current;val scope=rememberCoroutineScope { kotlinx.coroutines.Dispatchers.Main.immediate };val context=LocalContext.current;val view=LocalView.current
     var session by remember{mutableStateOf<CookingSession?>(null)};var error by remember{mutableStateOf<String?>(null)}
     var completing by remember{mutableStateOf(false)};var abandoning by rememberSaveable { mutableStateOf(false) }
     val keep by s.settingsRepository.keepScreenOn.collectAsStateWithLifecycle(true)
     DisposableEffect(keep){val old=view.keepScreenOn;view.keepScreenOn=keep;onDispose{view.keepScreenOn=old}}
-    LaunchedEffect(recipeId){try{session=s.cookingSessions.start(recipeId,servings)}catch(e:ExistingCookingSession){session=e.session;error="已恢复之前正在做的菜"}catch(e:Exception){error=e.message}}
+    LaunchedEffect(recipeId, existingSessionId){try{session=if (existingSessionId == null) s.cookingSessions.start(recipeId,servings) else requireNotNull(s.cookingSessions.dao.active()?.takeIf { it.id == existingSessionId }) { "这次烹饪已经结束" }}catch(e:ExistingCookingSession){session=e.session;error="已恢复之前正在做的菜"}catch(e:Exception){error=e.message}}
     val a=session
     val observed by remember(a?.id){a?.let{s.cookingSessions.observe(it.id)}?:kotlinx.coroutines.flow.flowOf(null)}.collectAsStateWithLifecycle(null)
     val active=observed?:a

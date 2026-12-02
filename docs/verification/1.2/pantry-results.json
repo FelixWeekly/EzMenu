@@ -1,0 +1,50 @@
+[
+  {
+    "configuration": "360-light-font1",
+    "passed": true,
+    "missingScreenshots": [],
+    "unexpectedDimensions": {}
+  },
+  {
+    "configuration": "360-dark-font1",
+    "passed": true,
+    "missingScreenshots": [],
+    "unexpectedDimensions": {}
+  },
+  {
+    "configuration": "412-light-font1",
+    "passed": true,
+    "missingScreenshots": [],
+    "unexpectedDimensions": {}
+  },
+  {
+    "configuration": "412-dark-font1",
+    "passed": true,
+    "missingScreenshots": [],
+    "unexpectedDimensions": {}
+  },
+  {
+    "configuration": "840-light-font1",
+    "passed": true,
+    "missingScreenshots": [],
+    "unexpectedDimensions": {}
+  },
+  {
+    "configuration": "840-dark-font1",
+    "passed": true,
+    "missingScreenshots": [],
+    "unexpectedDimensions": {}
+  },
+  {
+    "configuration": "360-light-font2",
+    "passed": true,
+    "missingScreenshots": [],
+    "unexpectedDimensions": {}
+  },
+  {
+    "configuration": "360-dark-font2",
+    "passed": true,
+    "missingScreenshots": [],
+    "unexpectedDimensions": {}
+  }
+]

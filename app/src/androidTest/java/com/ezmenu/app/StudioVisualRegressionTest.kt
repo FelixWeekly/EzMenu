@@ -13,6 +13,7 @@ import com.ezmenu.app.domain.model.RecipeSnapshot
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.junit.*
+import org.junit.Assert.assertTrue
 import java.io.File
 
 class StudioVisualRegressionTest {
@@ -35,6 +36,9 @@ class StudioVisualRegressionTest {
         logId=app.services.database.journalDao().insertEntry(CookLogEntity(recipeId=recipeId,cookedAt=System.currentTimeMillis(),recipeTitle=graph.recipe.title,coverRef=graph.recipe.coverImageRef,snapshot=RecipeSnapshot(graph,2).encode(),note="今天的汤汁很香，留一点拌饭刚刚好。",nextTime="番茄再多一点，最后十分钟开盖收汁。"))
     }
     @After fun cleanup(): Unit=runBlocking {
+        // Finish the Activity before resetting its theme and removing the rows on screen.
+        compose.waitForIdle()
+        compose.activityRule.scenario.close()
         app.services.database.openHelper.writableDatabase.execSQL("DELETE FROM cook_logs WHERE id=?",arrayOf(logId))
         app.services.cookingSessions.recoverCurrent()?.takeIf{it.recipeId==recipeId}?.let{app.services.cookingSessions.abandon(it.id)}
         app.services.database.journalDao().deleteRecipeDraft(recipeId)
@@ -80,7 +84,30 @@ class StudioVisualRegressionTest {
             }
             waitText("旬食")
             val begin=android.os.SystemClock.elapsedRealtime()
-            repeat(5){compose.onNodeWithTag("library-grid").performScrollToIndex(30);compose.onNodeWithTag("library-grid").performScrollToIndex(0)}
+            val grid = compose.onNodeWithTag("library-grid")
+            val pagingStart = android.os.SystemClock.elapsedRealtime()
+            for (page in 1 until 20) {
+                grid.performScrollToIndex(page * 40)
+                grid.performScrollToNode(hasText("加载更多"))
+                compose.onNodeWithText("加载更多").performClick()
+                val expectedTitle = "规模食谱" + (999 - page * 40)
+                grid.performScrollToNode(hasText(expectedTitle))
+            }
+            val anchor = "规模食谱219"
+            grid.performScrollToNode(hasText(anchor))
+            val anchorPosition = compose.onNodeWithText(anchor).fetchSemanticsNode().boundsInRoot.top
+            val pagesMs = android.os.SystemClock.elapsedRealtime() - pagingStart
+            compose.onNodeWithText(anchor).performClick()
+            waitText("食谱详情")
+            val returning = android.os.SystemClock.elapsedRealtime()
+            Espresso.pressBack()
+            waitText(anchor)
+            val restoredPosition = compose.onNodeWithText(anchor).fetchSemanticsNode().boundsInRoot.top
+            assertTrue("返回后食谱位置应保持", kotlin.math.abs(anchorPosition - restoredPosition) < 8)
+            File(app.cacheDir, "deep-scroll.json").writeText(org.json.JSONObject().put("pages",20)
+                .put("scrollMs",pagesMs).put("returnMs", android.os.SystemClock.elapsedRealtime() - returning)
+                .put("beforeY",anchorPosition.toDouble()).put("afterY",restoredPosition.toDouble()).toString())
+            grid.performScrollToIndex(0)
             compose.onNodeWithTag("nav-journal").previewClick();waitText("所有食谱")
             repeat(5){compose.onNodeWithTag("journal-list").performScrollToIndex(45);compose.onNodeWithTag("journal-list").performScrollToIndex(0)}
             File(app.cacheDir,"studio-scale-ui.json").writeText("{\"recipes\":1000,\"entries\":5000,\"scrollCycles\":10,\"elapsedMs\":"+(android.os.SystemClock.elapsedRealtime()-begin)+"}")
@@ -112,7 +139,7 @@ class StudioVisualRegressionTest {
         compose.onNodeWithTag("journal-list").performScrollToNode(hasText("周末的番茄炖牛肉"))
         compose.onNodeWithText("周末的番茄炖牛肉").previewClick();waitText("料理手记");shot("entry")
         compose.onNodeWithContentDescription("分享").previewClick();waitText("导出与分享")
-        compose.waitUntil(20000){compose.onAllNodesWithContentDescription("分享卡片预览").fetchSemanticsNodes().isNotEmpty()};shot("share")
+        compose.waitUntil(20000){compose.onAllNodesWithContentDescription("分享卡片预览", substring = true).fetchSemanticsNodes().isNotEmpty()};shot("share")
         previewBack();previewBack()
         compose.onNodeWithTag("nav-profile").previewClick();compose.onNodeWithTag("profile-list").assertExists();shot("profile")
         compose.onNodeWithTag("profile-list").performScrollToNode(hasText("厨房与外观设置"))

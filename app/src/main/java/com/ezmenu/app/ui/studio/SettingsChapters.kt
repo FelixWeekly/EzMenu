@@ -25,10 +25,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.FileProvider
 import coil3.compose.AsyncImage
 import com.ezmenu.app.data.repository.ArchiveRepository
+import com.ezmenu.app.data.repository.browsePages
 import com.ezmenu.app.BuildConfig
 import com.ezmenu.app.domain.model.RecipeSnapshot
 import com.ezmenu.app.util.RecipeExport
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.flowOn
 import java.io.File
 
 @Composable fun ProfileChapter(onSettings: ()->Unit,onArchive: ()->Unit,onTrash: ()->Unit,onDrafts: ()->Unit,onAbout: ()->Unit) {
@@ -170,9 +172,18 @@ import java.io.File
                     try {
                         s.archiveRepository.export(archive)
                         save.launch("旬食备份.ezmenu")
-                    } catch (e: Exception) { operation = null; status = "备份失败，请重试" }
+                    } catch (e: Exception) { operation = null; status = e.message ?: "备份失败，请重试" }
                 }
             }, enabled = !busy) { Text(if (operation == "export") "正在导出…" else "创建备份") }
+            TextButton({
+                scope.launch {
+                    operation = "clean"
+                    statusArea = "export"
+                    try { status = "已清理 " + s.archiveRepository.cleanUnusedPhotos() + " 张未使用的照片" }
+                    catch (e: Exception) { status = "照片清理失败，请重试" }
+                    finally { operation = null }
+                }
+            }, enabled = !busy) { Text("清理闲置超过七天的未使用照片") }
             if (statusArea == "export" && status.isNotEmpty()) Text(status)
         }}
         item{Paper(Modifier.fillMaxWidth()){
@@ -180,6 +191,19 @@ import java.io.File
             Text("恢复前会检查文件，并保留本机副本。")
             OutlinedButton({ status = ""; operation = "pick"; pick.launch("*/*") }, enabled = !busy) {
                 Text(if (operation == "inspect") "正在检查备份…" else "选择备份文件")
+            }
+            if (s.archiveRepository.hasPreviousBackup) {
+                Text("副本包含上次恢复前的食谱、照片、手记、草稿和偏好。下次恢复时会替换；重新导入副本不会继续当时的计时。")
+                OutlinedButton({
+                    scope.launch {
+                        operation = "export"
+                        statusArea = "export"
+                        try {
+                            s.archiveRepository.exportPrevious(archive)
+                            save.launch("旬食恢复前副本.ezmenu")
+                        } catch (e: Exception) { operation = null; status = e.message ?: "副本导出失败" }
+                    }
+                }, enabled = !busy) { Text("导出恢复前副本") }
             }
             if (statusArea == "restore" && status.isNotEmpty()) Text(status)
         }}
@@ -201,22 +225,24 @@ import java.io.File
 
 @Composable fun TrashChapter(onBack: ()->Unit,onOpen: (Long)->Unit) {
     val s=LocalStudio.current;val scope=rememberCoroutineScope { kotlinx.coroutines.Dispatchers.Main.immediate };var removing by remember{mutableStateOf<Long?>(null)}
-    val rows by remember{s.recipeRepository.browse(scope=3,mode="trash",limit=10000)}.collectAsStateWithLifecycle(emptyList())
+    var limit by rememberSaveable { mutableIntStateOf(40) }
+    val rows by remember { s.database.browsePages(snapshotFlow { limit }.flowOn(Dispatchers.Main.immediate), scope = 3, mode = "trash") }.collectAsStateWithLifecycle(null)
     Column{StudioTopBar("回收站",onBack);LazyColumn(contentPadding=PaddingValues(StudioMargin),verticalArrangement=Arrangement.spacedBy(18.dp)){
-        if(rows.isEmpty())item{EmptyChapter("回收站为空")}
-        items(rows,key={it.recipe.id}){r->Paper{Text(r.recipe.title,style=MaterialTheme.typography.headlineSmall);Row{TextButton({scope.launch{s.database.recipeDao().trash(r.recipe.id,null)}}){Text("恢复食谱")};TextButton({removing=r.recipe.id}){Text("永久删除",color=MaterialTheme.colorScheme.error)}}}}
+        if(rows == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) } else if(rows.orEmpty().isEmpty())item{EmptyChapter("回收站为空")}
+        items(rows.orEmpty().take(limit),key={it.recipe.id}){r->Paper{Text(r.recipe.title,style=MaterialTheme.typography.headlineSmall);Row{TextButton({scope.launch{s.database.recipeDao().trash(r.recipe.id,null)}}){Text("恢复食谱")};TextButton({removing=r.recipe.id}){Text("永久删除",color=MaterialTheme.colorScheme.error)}}}}
+        if (rows.orEmpty().size > limit) item { TextButton({ limit += 40 }) { Text("加载更多") } }
     }}
     removing?.let{id->AlertDialog(onDismissRequest={removing=null},title={Text("永久删除食谱？")},text={Text("这个操作无法撤销。已经保存的料理手记和当时配方仍会保留。")},confirmButton={TextButton({scope.launch{s.database.recipeDao().permanentlyDelete(id);s.database.journalDao().deleteRecipeDraft(id);removing=null}}){Text("永久删除")}},dismissButton={TextButton({removing=null}){Text("取消")}})}
 }
 @Composable fun AboutChapter(onBack: ()->Unit) {
     Column{StudioTopBar("关于旬食",onBack);LazyColumn(contentPadding=PaddingValues(StudioMargin),verticalArrangement=Arrangement.spacedBy(20.dp)){
         item{EditorialHeading("旬食 · EzMenu", subtitle = BuildConfig.VERSION_NAME)}
-        item{Paper{Text("关于你的档案",style=MaterialTheme.typography.headlineSmall);Text("应用不接入网络或账号，数据存于本机。请定期通过备份功能保存档案。系统强制停止应用期间无法提供到时提醒。")}}
+        item{Paper{Text("关于你的档案",style=MaterialTheme.typography.headlineSmall);Text("食谱、手记和照片保存在应用本地。手动备份会将档案写到你选择的位置。Android 系统备份或换机迁移也可包含数据库、照片和设置，具体取决于设备和系统备份设置。旬食无需账号或联网。系统强制停止应用期间无法提供到时提醒。")}}
         item{Paper{Text("素材与开源组件",style=MaterialTheme.typography.headlineSmall);Text("内置食谱封面为 AI 生成示意图。中文标题字体：Noto Serif SC（SIL OFL）；拉丁字体：Newsreader、Manrope（SIL OFL）；图标：Material Symbols（Apache 2.0）。使用 AndroidX Compose、Room、DataStore 与 Coil。完整来源与许可见随项目提供的说明。")}}
     }}
 }
 
-@Composable fun ShareChapter(kind: String,id: Long,onBack: ()->Unit) {
+@Composable fun ShareChapter(kind: String,id: Long,servings: Int,sessionId: String?,onBack: ()->Unit) {
     val s=LocalStudio.current;val context=LocalContext.current;val scope=rememberCoroutineScope { kotlinx.coroutines.Dispatchers.Main.immediate }
     var snapshot by remember{mutableStateOf<RecipeSnapshot?>(null)};var log by remember{mutableStateOf<com.ezmenu.app.data.local.entity.CookLogEntity?>(null)}
     var preview by remember { mutableStateOf<File?>(null) }
@@ -227,9 +253,24 @@ import java.io.File
     var messageAction by remember { mutableStateOf<String?>(null) }
     val busy = progress || action != null
     val exporter=remember{RecipeExport(context)}
-    LaunchedEffect(kind,id){progress=true;try{snapshot=if(kind=="journal"){log=s.database.journalDao().entry(id);log?.snapshot?.let{RecipeSnapshot.decode(it)}}else s.recipeRepository.getForEditing(id)?.let{RecipeSnapshot(it,it.recipe.baseServings)}
-        snapshot?.let{preview=exporter.image(it,log)}?:run{message="这条旧版记录未保存完整配方，无法导出。"}
-    }catch(e:Exception){message="预览生成失败，请返回重试"}finally{progress=false}}
+    LaunchedEffect(kind, id, servings, sessionId) {
+        progress = true
+        try {
+            snapshot = when {
+                kind == "journal" -> {
+                    log = s.database.journalDao().entry(id)
+                    log?.snapshot?.let(RecipeSnapshot::decode)
+                }
+                sessionId != null -> s.database.journalDao().session(sessionId)?.snapshot?.let(RecipeSnapshot::decode)
+                else -> s.recipeRepository.getForEditing(id)?.let { RecipeSnapshot(it, servings.takeIf { n -> n > 0 } ?: it.recipe.baseServings) }
+            }
+            snapshot?.let { preview = exporter.image(it, log) } ?: run { message = "没有可导出的完整配方。" }
+        } catch (e: Exception) {
+            message = "预览生成失败，请返回重试"
+        } finally {
+            progress = false
+        }
+    }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri == null) { action = null; pendingPath = null } else scope.launch {
             try { copyExport(context, File(requireNotNull(pendingPath)), uri); message = "文件已保存" }
@@ -254,8 +295,8 @@ import java.io.File
     }
     // A configuration change can interrupt generation before the document picker opens.
     LaunchedEffect(Unit) { if (action != null && pendingPath == null) action = null }
-    Column{StudioTopBar("导出与分享",onBack);LazyColumn(contentPadding=PaddingValues(StudioMargin),verticalArrangement=Arrangement.spacedBy(18.dp)){
-        preview?.let{f->item{AsyncImage(f,"分享卡片预览",Modifier.fillMaxWidth().aspectRatio(.8f))}}
+    Column{StudioTopBar("导出与分享",onBack);LazyColumn(Modifier.testTag("share-list"),contentPadding=PaddingValues(StudioMargin),verticalArrangement=Arrangement.spacedBy(18.dp)){
+        preview?.let{f->item{AsyncImage(f,"分享卡片预览，"+snapshot?.servings+" 人份",Modifier.fillMaxWidth().aspectRatio(.8f))}}
         if(progress)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
         if(messageAction == null) message?.let{item{Text(it)}}
         item{Button({preview?.let{file->val uri=FileProvider.getUriForFile(context,"com.ezmenu.app.files",file);context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),"分享食谱"))}},enabled=preview!=null&&!busy,modifier=Modifier.fillMaxWidth()){Text("分享图片")}}
@@ -278,7 +319,7 @@ import java.io.File
 
 private suspend fun copyExport(context: android.content.Context, file: File, uri: android.net.Uri) =
     withContext(Dispatchers.IO) {
-        requireNotNull(context.contentResolver.openOutputStream(uri)).use { output ->
+        requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { output ->
             file.inputStream().use { input -> input.copyTo(output) }
         }
     }

@@ -1,54 +1,135 @@
-# 旬食 · EzMenu 1.1
+# 旬食 · EzMenu
 
-离线食谱、烹饪计时与料理手记。
+<div align="center">
 
-Kotlin、Jetpack Compose、Room 与 DataStore 构建的中文 Android 离线应用。没有账号和网络依赖；食谱、照片与手记都存在本机。
+**把喜欢的菜写下来，把每次下厨的心得留下来。**
 
-## 功能
+一款中文 Android 离线食谱应用，陪你记录配方、按步骤下厨，再为下一餐留一笔。
 
-- **食谱**支持编写、搜索、分类、收藏和排序。有实际修改时自动暂存，草稿箱按最近编辑时间排列。离开厨房再回来，首页会显示正在做的菜和做到哪一步。
-- **灵感**：16 道明确标注的内置食谱；收录为个人副本后再修改。可粘贴多种手头食材，按还缺的种类从少到多推荐。每张推荐卡列出已有和缺少的食材，可选计入盐、普通食用油和水。食材与开关会保存在本机并随备份恢复。
-- **手记**保存当餐配方、实际份量、最多三张照片、心得和下次调整。可按做过的菜筛选，或直接搜索菜名和笔记。分享会带上刚写的内容，返回时可以保存或放弃修改。原食谱仍在时可从手记打开，历史配方独立保留。
-- **我的**：真实统计、厨房昵称、默认份量、屏幕常亮、浅深主题、回收站与完整备份恢复。
+[![Version](https://img.shields.io/badge/version-1.2-98502F?style=flat-square)](https://github.com/FelixWeekly/EzMenu/releases/tag/v1.2)
+![Android](https://img.shields.io/badge/Android-8.0%2B-687A58?style=flat-square&logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack_Compose-7B6254?style=flat-square&logo=kotlin&logoColor=white)
 
-烹饪会话、步骤与各步计时持久化；切走后可继续。计时按截止时刻计算，到时提醒按需申请通知与准确闹钟权限。设备重启后明确提示会话中断；系统强制停止应用期间不能保证提醒。
+[下载安装](https://github.com/FelixWeekly/EzMenu/releases/tag/v1.2) · [功能](#能做些什么) · [界面](#从记录到下一餐) · [构建](#在本地运行) · [验收记录](VERIFICATION.md)
 
-导出提供预览卡片、完整分页 PDF，以及 Markdown 与图片 ZIP。分享使用系统面板；备份经过版本、清单与校验检查，恢复前确认替换并保留恢复前副本。
+</div>
 
-## 构建与验证
+<table>
+  <tr><th width="33%">记下配方</th><th width="33%">专心下厨</th><th width="33%">留下心得</th></tr>
+  <tr>
+    <td><img src="portfolio/v1.2/recipe.webp" width="300" alt="浅色主题食谱详情，展示番茄炖牛肉、上次下厨心得和开始烹饪入口"></td>
+    <td><img src="portfolio/v1.2/cooking.webp" width="300" alt="深色主题烹饪页，展示当前步骤、独立计时和备料清单入口"></td>
+    <td><img src="portfolio/v1.2/journal.webp" width="300" alt="料理手记，记录当餐心得、下次调整和当时的配方"></td>
+  </tr>
+</table>
 
-最低 Android 8.0 / API 26；compileSdk / targetSdk 36。现有依赖主版本保持不变。
+## 能做些什么
 
-本机验证配置：JDK 21（E:/jdk21）、Android SDK（E:/sdk_AS）。JDK 路径不再写入公共 Gradle 配置；SDK 路径使用本地、不纳入分发的 local.properties。
+| 场景 | 旬食里的做法 |
+| --- | --- |
+| 写一道自己的菜 | 分组录入食材、用量、标签和步骤图，自动保留编辑草稿，支持批量解析食材。 |
+| 用手头食材找灵感 | 从 16 道内置食谱开始，按缺少的食材种类推荐，展开清单并复制缺料去采购。收录后拥有可修改的个人版本。 |
+| 按人数备菜 | 调整份量自动换算用量，分享卡、PDF 和 Markdown 沿用当前选择。编辑原方支持 1–20 人份。 |
+| 一步一步做完 | 勾选备料，分别设置各步骤计时。离开后继续，点击到时通知回到对应步骤。 |
+| 记住这次的味道 | 每餐保存当时的配方、实际份量、最多三张成品照、心得和下次调整。之后修改原菜，仍能回看这一餐。 |
+| 收藏、整理与找回 | 搜索菜名、食材或标签，分类、排序、收藏，随时返回草稿箱与回收站。 |
+| 留存自己的档案 | 导出含照片的完整备份，校验后恢复。选错有效档案时，可以导出恢复前副本再找回原内容。 |
+
+## 从记录到下一餐
+
+暖纸白与陶土色组成浅色界面，深色以暖炭色呈现。中文标题和正文使用完整常用字库，适配大字号与宽屏，动效跟随系统设置。
+
+<table>
+  <tr><th width="50%">写进自己的做法</th><th width="50%">把缺少的食材带去采购</th></tr>
+  <tr>
+    <td align="center"><img src="portfolio/v1.2/editor.webp" width="300" alt="食谱编辑器，展示封面、分类、标签、时长和份量输入"></td>
+    <td align="center"><img src="portfolio/v1.2/pantry.webp" width="300" alt="按白玉菇和冬笋推荐食谱，展示缺少的食材和复制清单反馈"></td>
+  </tr>
+</table>
+
+<details>
+<summary>查看宽屏布局与导出卡片</summary>
+
+宽屏将食谱封面、介绍和备料并排呈现。导出支持分享图片、完整分页 PDF，以及包含步骤图的 Markdown 图片包。
+
+![宽屏食谱详情](portfolio/v1.2/recipe-wide.webp)
+
+<p align="center"><img src="portfolio/v1.2/share.webp" width="360" alt="实际导出的四人份分享卡片，封面按比例裁切，展示食材牛肉 1200 克"></p>
+
+</details>
+
+页面截图来自 1.2 的模拟器验收，使用测试食谱和演示手记。新安装的个人食谱、手记与食材清单从空白开始。
+
+## 下载安装
+
+当前版本为 **1.2 · versionCode 4**，支持 **Android 8.0 及以上**。
+
+| 文件 | 用途 |
+| --- | --- |
+| [EzMenu-1.2-preview.apk](https://github.com/FelixWeekly/EzMenu/releases/download/v1.2/EzMenu-1.2-preview.apk) | 可直接安装的 Debug 签名预览版。与仓库此前预览版沿用同一签名，可覆盖更新。 |
+| [EzMenu-1.2-unsigned.apk](https://github.com/FelixWeekly/EzMenu/releases/download/v1.2/EzMenu-1.2-unsigned.apk) | 启用 R8 的 Release 产物，需要所有者使用发布密钥签名后安装分发。 |
+| [SHA256SUMS.txt](https://github.com/FelixWeekly/EzMenu/releases/download/v1.2/SHA256SUMS.txt) | 两个 APK 的 SHA-256 校验值。 |
+| [构建清单](https://github.com/FelixWeekly/EzMenu/releases/download/v1.2/manifest.json) · [验收摘要](https://github.com/FelixWeekly/EzMenu/releases/download/v1.2/verification.json) | 包内版本、签名、对应源码及本轮验证结果。 |
+
+本版重点完善备份恢复与照片引用、标签草稿、系统选图返回、份量贯穿分享、计时通知定位，以及长列表分页。更早安装包可在 [Releases](https://github.com/FelixWeekly/EzMenu/releases) 中找到。
+
+## 数据与隐私
+
+应用无需账号，可离线使用。食谱、照片、草稿和手记保存在应用本地，手动导出会写入你选择的位置。根据设备与系统设置，Android 系统备份和换机迁移也可能包含数据库、照片与偏好。详细配置见 [系统备份规则](app/src/main/res/xml/data_extraction_rules.xml)。
+
+完整备份包含正式食谱、回收站、编辑草稿、照片、手记快照和设置。恢复会替换本机档案，并保留上一次恢复前副本，可从“我的 → 备份与恢复”导出取回。数据库提供显式的 1→2 迁移，旧记录按原有内容保留。
+
+后台计时按需申请通知与准确闹钟权限。切换应用后可以继续下厨，设备重启后会提示会话中断。系统强制停止应用期间的提醒受 Android 限制。
+
+## 在本地运行
+
+使用 Android Studio 打开项目，准备 **JDK 21、Android SDK 36、Build Tools 36.0.0**。在本机 `local.properties` 配置 SDK 路径，Gradle Wrapper 随仓库提供。
 
 ```powershell
-$env:JAVA_HOME = 'E:/jdk21'
+# JAVA_HOME 指向本机 JDK 21
 .\gradlew.bat :app:assembleDebug
-# 或运行完整构建、单测与 Lint；加 -Device 执行已连接设备测试
-.\tools/verify.ps1 -JavaHome 'E:/jdk21' -Device
-# 已安装测试 APK 后，验证 360 / 412 / 840dp、浅深色和 200% 字体
-python tools/visual_matrix.py --adb E:/sdk_AS/platform-tools/adb.exe --serial emulator-5554 --output shots/identity/matrix
-# 检查中断后接着做菜、跨步骤计时、手记筛选和离开编辑时的选择
-python tools/visual_matrix.py --adb E:/sdk_AS/platform-tools/adb.exe --serial emulator-5554 --journeys
+
+# 单元测试、Lint、Debug 与 Release 构建
+.\tools\verify.ps1 -JavaHome $env:JAVA_HOME
+
+# 连接专用测试设备或模拟器后，追加设备回归
+.\tools\verify.ps1 -JavaHome $env:JAVA_HOME -Device
 ```
 
-Debug APK 在 app/build/outputs/apk/debug/，Release 产物在 app/build/outputs/apk/release/。公开发布前应使用自己的发布密钥签名；项目不保存发布密钥。
+Debug APK 生成于 `app/build/outputs/apk/debug/`。Release 生成于 `app/build/outputs/apk/release/`，使用自己的发布密钥完成签名。
 
-## 数据与工程
+<details>
+<summary>交付打包与设备验收脚本</summary>
 
-数据库 v2 提供显式 1→2 迁移，不使用破坏性回退。旧版食谱、收藏、草稿和记录保留；没有历史配方的旧记录不会被伪造补全。新安装个人记录与库存从零开始。
+打包工具会核对 APK 内的版本和签名，为产物生成清单与 SHA-256。将参数换成自己的 SDK、JDK 路径。
 
-RecipeSnapshot 保存原始食材数值、步骤与媒体引用；CookingSessionRepository 完成事务以 sessionId 去重；ArchiveRepository 提供校验、恢复前副本和中断回滚。
+```powershell
+python tools/package_release.py --sdk E:/sdk_AS --java-home E:/jdk21
 
-列表查询仅加载卡片信息与标签，按页扩大查询窗口；完整配方只在详情、编辑与会话中读取。图片采样、EXIF 方向校正和导出都在后台处理。
+# 安装应用和测试 APK 后，采集多尺寸、深浅主题与大字体截图
+python tools/visual_matrix.py --adb E:/sdk_AS/platform-tools/adb.exe --serial emulator-5554
 
-首页保留「旬食」品牌标识。标题与正文字体都包含完整常用中文，字重为真实的 400/500/600，避免同一菜名中混入系统黑体。封面共享过渡、按压、收藏、导航和步骤切换跟随系统动画倍率；关闭动画后操作仍然可用。字体重建：python tools/build_reading_fonts.py（源字体缓存见脚本）。
+# 分阶段核对真正的进程重启
+python tools/restart_probe.py --adb E:/sdk_AS/platform-tools/adb.exe --serial emulator-5554
+```
 
-- 新界面：app/src/main/java/com/ezmenu/app/ui/studio/
-- 编辑器：ui/screens/editor/，独立编辑草稿不覆盖正式菜谱
-- 数据：data/local/、data/repository/；历史快照：domain/model/
-- 内置封面：res/drawable-nodpi/editorial_*.webp；导出：util/RecipeExport.kt
+恢复和容量测试应使用隔离测试数据。各探针的设备与输入参数可通过 `--help` 查看。
 
-[设计规范](DESIGN.md) · [验证结果](VERIFICATION.md) · [作品案例](PORTFOLIO.md) · [第三方来源](THIRD_PARTY_NOTICES.md)
+</details>
 
-旧 reference/ 原型作为设计演变记录保留，新实现以 DESIGN.md 为基准。
+## 验证与工程
+
+| 检查 | 1.2 验收结果 |
+| --- | --- |
+| JVM 单测 | 26 项通过 |
+| 设备回归 | Android 8 与 Android 17 模拟器各 51 项通过 |
+| Lint | 0 错误，2 条既有目标 SDK 提示 |
+| 界面 | 360 / 412 / 840dp、深浅主题和窄屏 200% 字体，共 112 张截图 |
+| 档案 | 跨设备恢复 400 篇手记、403 个媒体文件，另验证误恢复后取回原档案 |
+| 交互 | 实际系统选图期间进程重建、息屏通知、通知点击、权限拒绝与重启恢复 |
+
+本轮设备为模拟器。真机上的厂商省电策略和第三方输入法仍需结合实际设备验证。完整数据与测量边界见 [验收记录](VERIFICATION.md)，可下载 [本轮验收证据](https://github.com/FelixWeekly/EzMenu/releases/download/v1.2/EzMenu-1.2-validation.zip)。
+
+技术栈采用 Kotlin、Jetpack Compose、Room、DataStore 与 Coroutines。界面位于 `ui/studio/`，编辑器位于 `ui/screens/editor/`，持久化会话和备份逻辑位于 `data/repository/`，历史配方保存在独立快照中。
+
+[设计规范](DESIGN.md) · [作品案例与演示](PORTFOLIO.md) · [第三方素材与许可](THIRD_PARTY_NOTICES.md)

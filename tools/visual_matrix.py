@@ -4,6 +4,7 @@ p = argparse.ArgumentParser()
 p.add_argument('--adb', default=shutil.which('adb') or 'adb')
 p.add_argument('--serial', default='emulator-5554')
 p.add_argument('--output')
+p.add_argument('--configuration', help='Run one matrix entry, for example 360-dark-font2')
 scenario = p.add_mutually_exclusive_group()
 scenario.add_argument('--pantry', action='store_true', help='Exercise ingredient input, recommendations and expanded lists')
 scenario.add_argument('--journeys', action='store_true', help='Exercise cooking resumption, other timers, journal filtering and unsaved edits')
@@ -30,13 +31,23 @@ def text(*args):
  r=adb(*args);r.check_returncode();return r.stdout.decode('utf-8',errors='replace').strip()
 size=text('shell','wm','size');density=text('shell','wm','density');font=text('shell','settings','get','system','font_scale')
 results=[]
+previous = {}
+if a.configuration and (out/'results.json').exists():
+ previous = {row['configuration']: row for row in json.loads((out/'results.json').read_text(encoding='utf-8'))}
+matrix_names = [str(w)+'-'+theme+'-font'+str(scale) for w,scale in ((360,1),(412,1),(840,1),(360,2)) for theme in ('light','dark')]
+if a.configuration and a.configuration not in matrix_names:
+ p.error('Unknown configuration')
 try:
  for width,height,scale in [(360,720,1),(412,824,1),(840,600,1),(360,720,2)]:
   for theme in ['light','dark']:
    name=str(width)+'-'+theme+'-font'+str(scale)
-   # API 26 limits the override size on a phone AVD. Use 2x for the wide window.
-   pixels_per_dp = 2 if width >= 840 else 3
-   text('shell','wm','size',f'{width*pixels_per_dp}x{height*pixels_per_dp}');text('shell','wm','density',str(160*pixels_per_dp));text('shell','settings','put','system','font_scale',str(scale))
+   if a.configuration and name != a.configuration:
+    continue
+   # Keep the wide window inside the API 26 emulator physical-width override limit.
+   pixels_per_dp = 1.5 if width >= 840 else 3
+   density_dpi = int(160*pixels_per_dp)
+   text('shell','wm','size',f'{int(width*pixels_per_dp)}x{int(height*pixels_per_dp)}');text('shell','wm','density',str(density_dpi));text('shell','settings','put','system','font_scale',str(scale))
+   assert int(text('shell','wm','density').splitlines()[-1].split(':')[-1]) == density_dpi
    time.sleep(1)
    r=adb('shell','am','instrument','-w','-e','class','com.ezmenu.app.'+test,'-e','theme',theme,'-e',argument,name,'com.ezmenu.app.test/androidx.test.runner.AndroidJUnitRunner',timeout=180)
    log=r.stdout.decode('utf-8',errors='replace');(out/(name+'.txt')).write_text(log,encoding='utf-8')
@@ -66,5 +77,7 @@ finally:
  text('shell','wm','size',oldsize);text('shell','wm','density',olddensity)
  if font in ['null','']:text('shell','settings','delete','system','font_scale')
  else:text('shell','settings','put','system','font_scale',font)
- (out/'results.json').write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding='utf-8')
+ checked = dict(previous)
+ checked.update({row['configuration']: row for row in results})
+ (out/'results.json').write_text(json.dumps([checked[k] for k in matrix_names if k in checked],ensure_ascii=False,indent=2),encoding='utf-8')
 if not all(x['passed'] for x in results):raise SystemExit(1)

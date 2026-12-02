@@ -53,6 +53,18 @@ class PantryUiRegressionTest {
             }
             compose.onNodeWithTag("nav-discover").performClick()
             val grid = compose.onNodeWithTag("inspiration-grid")
+            fun scrollToResult(matcher: SemanticsMatcher) {
+                // The grid is mounted before Room has emitted the newly selected group or restored page.
+                compose.waitUntil(15000) {
+                    try {
+                        grid.performScrollToNode(matcher)
+                        true
+                    } catch (failure: AssertionError) {
+                        if (!failure.message.orEmpty().startsWith("No node found that matches")) throw failure
+                        false
+                    }
+                }
+            }
             val field = compose.onNodeWithTag("pantry-input")
             grid.performScrollToNode(hasTestTag("pantry-input"))
             field.performClick().performTextInput("白玉菇，冬笋\n白玉菇")
@@ -65,34 +77,40 @@ class PantryUiRegressionTest {
             assertEquals(listOf("白玉菇", "冬笋"), runBlocking { settings.pantrySelection.first().names })
 
             val first = hasTestTag("recommendation-" + ids[0])
-            grid.performScrollToNode(first)
-            compose.onNode(first).onChildren().filterToOne(hasText("食材已齐")).assertExists()
+            scrollToResult(first)
+            compose.onNode(first).onChildren().filterToOne(hasText("食材种类已齐")).assertExists()
             capture("ready")
 
             grid.performScrollToNode(hasText("换一组"))
             compose.onNodeWithText("换一组").performClick()
             val last = hasTestTag("recommendation-" + ids[1])
-            grid.performScrollToNode(last)
+            scrollToResult(last)
             compose.onNodeWithText("还缺 3 样").assertExists()
+            compose.onNodeWithText("复制缺少的食材").performScrollTo().performClick()
+            compose.runOnIdle {
+                val clipboard = app.getSystemService(android.content.ClipboardManager::class.java)
+                assertEquals("黑胡椒\n葱花\n姜丝", clipboard.primaryClip!!.getItemAt(0).text.toString())
+            }
             compose.onNodeWithText("查看全部食材").performScrollTo().performClick()
+            awaitVisibleNode(hasText("还缺 · 黑胡椒、葱花、姜丝"))
             compose.onNodeWithText("还缺 · 黑胡椒、葱花、姜丝").performScrollTo()
             capture("expanded")
             compose.onNodeWithText("葱香菌菇汤").performScrollTo().performClick()
             awaitVisibleNode(hasTestTag("recipe-content"))
             compose.onNodeWithContentDescription("返回").performClick()
             awaitVisibleNode(hasTestTag("inspiration-grid"))
-            grid.performScrollToNode(last)
+            scrollToResult(last)
             compose.onNodeWithText("还缺 3 样").assertExists()
             grid.performScrollToNode(hasText("换一组"))
             compose.onNodeWithText("换一组").performClick()
-            grid.performScrollToNode(first)
+            scrollToResult(first)
             grid.performScrollToNode(hasContentDescription("移除食材，白玉菇"))
             compose.onNodeWithContentDescription("移除食材，白玉菇").performClick()
             compose.onNodeWithContentDescription("移除食材，冬笋").performClick()
             compose.waitUntil(10000) { runBlocking { settings.pantrySelection.first().names.isEmpty() } }
             field.performScrollTo().performTextInput("测试中不存在的食材")
             compose.onNodeWithContentDescription("添加食材").performClick()
-            grid.performScrollToNode(hasText("没有与这些食材匹配的食谱，可以添加或移除上方的食材。"))
+            scrollToResult(hasText("没有与这些食材匹配的食谱，可以添加或移除上方的食材。"))
         } finally {
             runBlocking {
                 ids.forEach { dao.deleteRecipe(it) }

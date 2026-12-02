@@ -1,0 +1,12 @@
+{
+  "device": "emulator-5582",
+  "journalCounts": [
+    400,
+    0,
+    400
+  ],
+  "sharedPicker": true,
+  "exportedPreviousSha256": "4dda35f5ffa6854d1892351fef9af86204e1f6e4dbd28bdb84dff8b80f012fc0",
+  "recoveredPhotoHashes": 403,
+  "allTablesAndSettingsMatch": true
+}

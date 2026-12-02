@@ -1,0 +1,5 @@
+{
+  "systemBeforeScheduling": "Asleep",
+  "systemAfterTwoNotifications": "Asleep",
+  "result": "com.ezmenu.app.CookingAlarmRegressionTest:.\r\n\r\nTime: 5.138\r\n\r\nOK (1 test)"
+}

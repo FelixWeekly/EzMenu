@@ -1,0 +1,14 @@
+
+com.ezmenu.app.RecipeRestartRegressionTest:.
+
+Time: 0.133
+
+OK (1 test)
+
+
+
+com.ezmenu.app.RecipeRestartRegressionTest:.
+
+Time: 0.102
+
+OK (1 test)

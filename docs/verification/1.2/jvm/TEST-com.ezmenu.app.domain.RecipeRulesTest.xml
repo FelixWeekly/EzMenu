@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.ezmenu.app.domain.RecipeRulesTest" tests="9" skipped="0" failures="0" errors="0" timestamp="2026-12-01T16:14:05.463Z" hostname="LAPTOP-EPHHHDUB" time="0.188">
+  <properties/>
+  <testcase name="preparedProductsDoNotCountAsTheirRawIngredients" classname="com.ezmenu.app.domain.RecipeRulesTest" time="0.073"/>
+  <testcase name="pantryExplainsCompoundNamesAndDoesNotSupplySpecialtyOils" classname="com.ezmenu.app.domain.RecipeRulesTest" time="0.006"/>
+  <testcase name="pantryInputSplitsPastedLinesAndRetainsFirstSpelling" classname="com.ezmenu.app.domain.RecipeRulesTest" time="0.006"/>
+  <testcase name="recommendationsSupportAliasesContainmentAndDuplicateSelections" classname="com.ezmenu.app.domain.RecipeRulesTest" time="0.003"/>
+  <testcase name="emptyCookingStepsAreSafeAndValidIndicesAreClamped" classname="com.ezmenu.app.domain.RecipeRulesTest" time="0.002"/>
+  <testcase name="portableAndLegacyCoverReferencesResolveAfterDirectoryMigration" classname="com.ezmenu.app.domain.RecipeRulesTest" time="0.059"/>
+  <testcase name="searchTreatsWildcardsAsLiteralCharacters" classname="com.ezmenu.app.domain.RecipeRulesTest" time="0.007"/>
+  <testcase name="preferredServingsApplyOnlyUntilAnExplicitSelectionExists" classname="com.ezmenu.app.domain.RecipeRulesTest" time="0.0"/>
+  <testcase name="recommendationsPreferCompleteThenMostUsedThenId" classname="com.ezmenu.app.domain.RecipeRulesTest" time="0.025"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

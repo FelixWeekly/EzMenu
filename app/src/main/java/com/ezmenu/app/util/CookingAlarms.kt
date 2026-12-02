@@ -30,17 +30,24 @@ class CookingAlarms(private val context: Context) {
         try { manager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,requireNotNull(timer.deadlineElapsed),intent(timer)) }
         catch (_: SecurityException) { /* Permission may be revoked between checking and scheduling. */ }
     }
-    fun notifyDone(timer: CookingTimer) {
+    fun notifyDone(timer: CookingTimer, recipeTitle: String, stepTitle: String) {
         if(!enabled()) return
         val notifications=context.getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel("cooking","下厨计时",NotificationManager.IMPORTANCE_HIGH))
-        val open=PendingIntent.getActivity(context,0,Intent(context,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val destination = Intent(context, MainActivity::class.java).apply {
+            action = OPEN_TIMER
+            data = android.net.Uri.Builder().scheme("ezmenu").authority("timer")
+                .appendPath(timer.sessionId).appendPath(timer.stepIndex.toString()).build()
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val open = PendingIntent.getActivity(context, 0, destination, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n=NotificationCompat.Builder(context,"cooking").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("旬食 · 第"+(timer.stepIndex+1)+"步计时结束")
-            .setContentText("回到烹饪，看看这道菜的状态吧。")
+            .setContentTitle(recipeTitle + " · 计时结束")
+            .setContentText("第" + (timer.stepIndex + 1) + "步 · " + stepTitle)
             .setContentIntent(open).setAutoCancel(true).build()
         try { notifications.notify((timer.sessionId+timer.stepIndex).hashCode(),n) } catch (_: SecurityException) { }
     }
+    companion object { const val OPEN_TIMER = "com.ezmenu.app.OPEN_TIMER" }
 }
 
 class CookingAlarmReceiver : BroadcastReceiver() {

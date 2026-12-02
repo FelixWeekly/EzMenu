@@ -1,0 +1,145 @@
+{
+  "versionName": "1.2",
+  "versionCode": 4,
+  "buildInputSha256": "cb5e0987ca7889b9ec75ab799367022da59e2cb46728bcf91c3d9111fee10a0e",
+  "artifactSha256": {
+    "EzMenu-1.2-preview.apk": "e8b98c7749001d743d9b623409d9914ed80124e6c1b0c1352e6b94946ddd69b7",
+    "EzMenu-1.2-unsigned.apk": "d5c2d32a5d87dfc159b50bbf2c10a10a304072f78e454bc224354a89d0a59886"
+  },
+  "jvm": {
+    "tests": 26,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "lint": {
+    "errors": 0,
+    "warnings": [
+      "OldTargetApi",
+      "OldTargetApi"
+    ]
+  },
+  "emulatorSuites": {
+    "26": {
+      "passed": 51,
+      "seconds": 150.349,
+      "forceStopPhases": 2
+    },
+    "37": {
+      "passed": 51,
+      "seconds": 190.963,
+      "forceStopPhases": 2
+    }
+  },
+  "visual": {
+    "final-layouts": {
+      "passedConfigurations": 8,
+      "screenshots": 88
+    },
+    "final-pantry": {
+      "passedConfigurations": 8,
+      "screenshots": 24
+    }
+  },
+  "crossDevice": {
+    "source": "emulator-5580",
+    "target": "emulator-5582",
+    "archiveSha256": "72c0d3396dc9030d09aaa7c9074ec352ee5699e2e78cf9acc69d4f2af677db7c",
+    "targetSha256": "72c0d3396dc9030d09aaa7c9074ec352ee5699e2e78cf9acc69d4f2af677db7c",
+    "archiveBytes": 512594,
+    "dataJsonBytes": 43685506,
+    "photos": 403,
+    "receiverResult": "com.ezmenu.app.ArchiveAcceptanceTest:.\r\n\r\nTime: 15.254\r\n\r\nOK (1 test)"
+  },
+  "systemDocumentPickerUndo": {
+    "26": {
+      "device": "emulator-5580",
+      "journalCounts": [
+        400,
+        0,
+        400
+      ],
+      "sharedPicker": true,
+      "exportedPreviousSha256": "50dd49974d8280b4df86604ed6782ff3f573b18f7cd59f4cdba19563d07e78f3",
+      "recoveredPhotoHashes": 403,
+      "allTablesAndSettingsMatch": true
+    },
+    "37": {
+      "device": "emulator-5582",
+      "journalCounts": [
+        400,
+        0,
+        400
+      ],
+      "sharedPicker": true,
+      "exportedPreviousSha256": "4dda35f5ffa6854d1892351fef9af86204e1f6e4dbd28bdb84dff8b80f012fc0",
+      "recoveredPhotoHashes": 403,
+      "allTablesAndSettingsMatch": true
+    }
+  },
+  "r8ReleaseUndo": {
+    "device": "emulator-5580",
+    "journalCounts": [
+      400,
+      0,
+      400
+    ],
+    "sharedPicker": true,
+    "exportedPreviousSha256": "3273bfb5101a611b12a0ea9d1a04e53fa8ab1969db299ef45dc24ecf38200359",
+    "recoveredPhotoHashes": 403,
+    "allTablesAndSettingsMatch": true
+  },
+  "r8Payload": {
+    "sameEntryPayloads": 165,
+    "allMatch": true,
+    "unsignedSha256": "d5c2d32a5d87dfc159b50bbf2c10a10a304072f78e454bc224354a89d0a59886"
+  },
+  "systemImagePicker": {
+    "processBefore": "11537",
+    "processAfter": "11919",
+    "title": "Pickercc996f2a",
+    "cover": null,
+    "firstStep": null,
+    "secondStep": "cover:cover_fd5e93df-1fbf-4e9d-9bdd-c9938b3777fc.jpg"
+  },
+  "timerNotifications": {
+    "beforeColdTap": null,
+    "afterColdTap": "16859",
+    "afterBackgroundTap": "16859",
+    "firstStep": 1,
+    "secondStep": 2,
+    "lockWake": true,
+    "abandonedReminderPreservedNewSession": true
+  },
+  "screenOffTimers": {
+    "systemBeforeScheduling": "Asleep",
+    "systemAfterTwoNotifications": "Asleep",
+    "result": "com.ezmenu.app.CookingAlarmRegressionTest:.\r\n\r\nTime: 5.138\r\n\r\nOK (1 test)"
+  },
+  "deniedPermissionFallback": true,
+  "export": {
+    "pages": 10,
+    "aspectRatiosChecked": true,
+    "markdownReferences": 5,
+    "selectedServings": 4,
+    "scaledGrams": 1200
+  },
+  "listReturn": {
+    "26": {
+      "pages": 20,
+      "scrollMs": 13551,
+      "returnMs": 266,
+      "beforeY": 226,
+      "afterY": 226
+    },
+    "37": {
+      "pages": 20,
+      "scrollMs": 20808,
+      "returnMs": 344,
+      "beforeY": 1038,
+      "afterY": 1038
+    }
+  },
+  "hardwareDevicesTested": 0,
+  "publicReleaseSigned": false
+}

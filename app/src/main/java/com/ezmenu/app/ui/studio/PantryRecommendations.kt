@@ -79,6 +79,9 @@ internal fun PantryRecipeCard(recipe: MatchedRecipe, onOpen: (Long) -> Unit, mod
     val match = recipe.match
     var expanded by rememberSaveable(card.id, match.available, match.missing) { mutableStateOf(false) }
     val ready = match.missing.isEmpty()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var copied by remember(card.id, match.missing) { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(1800); copied = false } }
     val longList = match.available.size > 2 || match.missing.size > 2
     Paper(modifier.fillMaxWidth().testTag("recommendation-${card.id}")) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onOpen(card.id) },
@@ -90,7 +93,7 @@ internal fun PantryRecipeCard(recipe: MatchedRecipe, onOpen: (Long) -> Unit, mod
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Text(if (ready) "食材已齐" else "还缺 ${match.missing.size} 样", style = MaterialTheme.typography.titleSmall,
+        Text(if (ready) "食材种类已齐" else "还缺 ${match.missing.size} 样", style = MaterialTheme.typography.titleSmall,
             color = if (ready) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary)
         Column(Modifier.animateContentSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             fun listLabel(names: List<String>): String =
@@ -100,6 +103,11 @@ internal fun PantryRecipeCard(recipe: MatchedRecipe, onOpen: (Long) -> Unit, mod
             Text("已有 · " + listLabel(match.available), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        if (!ready) TextButton({
+            context.getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("缺少的食材", match.missing.joinToString("\n")))
+            copied = true
+        }, contentPadding = PaddingValues(0.dp)) { Text(if (copied) "已复制缺少的食材" else "复制缺少的食材") }
         if (longList) TextButton({ expanded = !expanded }, contentPadding = PaddingValues(horizontal = 0.dp)) {
             Text(if (expanded) "收起清单" else "查看全部食材")
         }
