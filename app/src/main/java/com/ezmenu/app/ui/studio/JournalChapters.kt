@@ -211,7 +211,7 @@ import kotlinx.coroutines.flow.map
                 } }
                 item { SectionTitle("成品照片", action = { Text("${photos.size} / 3", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }) }
                 items(photos) { ref -> Column {
-                    EzPhoto(ref, "成品照片", Modifier.fillMaxWidth().aspectRatio(1.4f).clip(RoundedCornerShape(12.dp)))
+                    EzPhoto(ref, "成品照片", Modifier.fillMaxWidth().aspectRatio(1.4f).clip(RoundedCornerShape(12.dp)), previewable = true)
                     TextButton({ photos = photos - ref }, enabled = !busy) { Text("移除照片") }
                 } }
                 if (photos.size < 3) item { OutlinedButton({ picker.launch("image/*") }, enabled = !busy) { Text(if (importing) "正在导入…" else "添加照片") } }

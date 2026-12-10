@@ -24,8 +24,9 @@ import com.ezmenu.app.ui.icons.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.Dispatchers
+import java.io.IOException
 
-@Composable fun LibraryChapter(onOpen: (Long)->Unit,onEdit: (Long?)->Unit,onDiscover: ()->Unit,onCook: (Long,Int)->Unit,onDrafts: () -> Unit) {
+@Composable fun LibraryChapter(onOpen: (Long)->Unit,onEdit: (Long?)->Unit,onNew: (String?)->Unit,onDiscover: ()->Unit,onCook: (Long,Int)->Unit,onDrafts: () -> Unit) {
     val s=LocalStudio.current
     val wide=androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width / androidx.compose.ui.platform.LocalDensity.current.density >= 840f
     var query by rememberSaveable{mutableStateOf("")};var mode by rememberSaveable{mutableStateOf("all")}
@@ -33,13 +34,29 @@ import kotlinx.coroutines.Dispatchers
     val rows = key(query.trim(), mode, category, sort) {
         remember { s.database.browsePages(snapshotFlow { limit }.flowOn(Dispatchers.Main.immediate), query, 1, mode, category, sort) }.collectAsStateWithLifecycle(null).value
     }
-    val categories by remember{s.database.recipeDao().categories()}.collectAsStateWithLifecycle(emptyList())
+    val categories by s.recipeCategories.rankedNames.collectAsStateWithLifecycle(emptyList())
+    var showCategories by rememberSaveable { mutableStateOf(false) }
+    val categoryScroll = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val feedback = LocalStudioFeedback.current
+    LaunchedEffect(categories, category) {
+        if (categories.isNotEmpty()) categoryScroll.scrollToItem(categories.indexOf(category).coerceAtLeast(0))
+    }
+    fun selectCategory(name: String) {
+        val opening = name.isNotBlank() && category != name
+        category = name
+        limit = 40
+        if (opening) scope.launch {
+            try { s.recipeCategories.recordView(name) }
+            catch (_: IOException) { feedback("分类查看次数暂未保存") }
+        }
+    }
+    fun newRecipe() = onNew(category.takeIf { it.isNotBlank() })
     val active by remember{s.cookingSessions.active()}.collectAsStateWithLifecycle(null)
     val drafts by remember{s.database.journalDao().draftListings(1)}.collectAsStateWithLifecycle(emptyList())
     val large=androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f
     val visible=rows.orEmpty().take(limit)
     val emptyKitchen = mode == "all" && query.isBlank() && category.isBlank() && rows?.isEmpty() == true && drafts.isEmpty() && active == null
-    val categoryNames = remember(categories) { categories.filter { it != "全部" } }
     var firstLoad by remember { mutableStateOf(true) }
     if (firstLoad && rows == null) { LinearProgressIndicator(Modifier.fillMaxWidth()); return }
     LaunchedEffect(Unit) { firstLoad = false }
@@ -50,7 +67,7 @@ import kotlinx.coroutines.Dispatchers
                 Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
                     BrandHeading{
                         StudioAction(MsGlyph.Explore,"寻找灵感",onDiscover)
-                        FilledIconButton({onEdit(null)},shape=RoundedCornerShape(14.dp),modifier=Modifier.size(48.dp)){MsIcon(MsGlyph.Add,contentDescription="新建食谱",tint=MaterialTheme.colorScheme.onPrimary)}
+                        FilledIconButton(::newRecipe,shape=RoundedCornerShape(14.dp),modifier=Modifier.size(48.dp)){MsIcon(MsGlyph.Add,contentDescription="新建食谱",tint=MaterialTheme.colorScheme.onPrimary)}
                     }
                     ChapterRule()
                     active?.let { session ->
@@ -65,7 +82,8 @@ import kotlinx.coroutines.Dispatchers
                                     Text("继续下厨", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                                     Text(snapshot.graph.recipe.title, style = MaterialTheme.typography.titleMedium)
                                     steps.getOrNull(session.stepIndex)?.let { step ->
-                                        Text("第 ${session.stepIndex + 1} / ${steps.size} 步 · ${step.title}", style = MaterialTheme.typography.bodySmall)
+                                        val title = step.title.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                                        Text("第 ${session.stepIndex + 1} / ${steps.size} 步$title", style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                                 MsIcon(MsGlyph.ArrowForward, tint = MaterialTheme.colorScheme.primary)
@@ -86,12 +104,18 @@ import kotlinx.coroutines.Dispatchers
                             Spacer(Modifier.weight(1f));if(!large)LibrarySort(sort){sort=it}
                         }
                         if(large)LibrarySort(sort){sort=it}
-                        // Keep lookahead and measurement on the same category list when Room emits new groups.
-                        key(categoryNames) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                item { ChoicePill("所有分类", category.isBlank()) { category = ""; limit = 40 } }
-                                items(categoryNames, key = { it }) { name ->
-                                    ChoicePill(name, category == name) { category = name; limit = 40 }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        ChoicePill("所有分类", category.isBlank(), trailingIcon = MsGlyph.ChevronRight) {
+                            showCategories = true
+                        }
+                        // Keep lookahead and measurement on the same category list when the data changes.
+                        key(categories) {
+                            LazyRow(Modifier.weight(1f), state = categoryScroll,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(categories, key = { it }) { name ->
+                                    ChoicePill(name, category == name) { selectCategory(name) }
                                 }
                             }
                         }
@@ -107,7 +131,9 @@ import kotlinx.coroutines.Dispatchers
             if (rows == null) item(span={GridItemSpan(maxLineSpan)}) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             else if (visible.isEmpty() && !(mode == "drafts" && query.isBlank() && category.isBlank() && drafts.isNotEmpty())) item(key="library-empty", span={GridItemSpan(maxLineSpan)}) {
                 val filtered = query.isNotBlank() || category.isNotBlank()
+                val emptyCategory = category.isNotBlank() && query.isBlank() && mode == "all"
                 val title = when {
+                    emptyCategory -> "这个分类还没有食谱"
                     filtered -> "没有符合条件的食谱"
                     mode == "favorites" -> "尚无收藏"
                     mode == "drafts" -> "暂无草稿"
@@ -117,19 +143,21 @@ import kotlinx.coroutines.Dispatchers
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         EmptyChapter("还没有食谱")
-                        Button({ onEdit(null) }) { Text("写第一道食谱") }
+                        Button(::newRecipe) { Text("写第一道食谱") }
                         OutlinedButton(onDiscover) { Text("从灵感收录") }
                     }
                 } else EmptyChapter(title, action = when {
+                    emptyCategory -> "新建食谱"
                     filtered -> "清除筛选"
                     mode == "favorites" -> "查看全部食谱"
                     mode == "drafts" -> "新建食谱"
                     else -> "寻找灵感"
                 }) {
                     when {
+                        emptyCategory -> newRecipe()
                         filtered -> { query = ""; category = ""; limit = 40 }
                         mode == "favorites" -> mode = "all"
-                        mode == "drafts" -> onEdit(null)
+                        mode == "drafts" -> newRecipe()
                         else -> onDiscover()
                     }
                 }
@@ -138,6 +166,22 @@ import kotlinx.coroutines.Dispatchers
             if(rows.orEmpty().size>limit)item(key="library-more",span={GridItemSpan(maxLineSpan)}){TextButton({limit+=40}){Text("加载更多")}}
         }
     }
+    if (showCategories) RecipeCategoryDialog(
+        current = category,
+        library = true,
+        onSelect = { name ->
+            showCategories = false
+            selectCategory(name)
+        },
+        onCreate = { name ->
+            showCategories = false
+            query = ""
+            mode = "all"
+            category = name
+            limit = 40
+        },
+        onDismiss = { showCategories = false },
+    )
 }
 @Composable private fun LibrarySort(sort: String,onChange: (String)->Unit) {
     var expanded by remember{mutableStateOf(false)}

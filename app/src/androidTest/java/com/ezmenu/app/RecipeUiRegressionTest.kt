@@ -84,6 +84,80 @@ class RecipeUiRegressionTest {
         )
     }
 
+    @Test fun bothCategoryEntrypointsShareNewCategoriesAndDraftKeepsSelection() {
+        val before = runBlocking { settings.exportSettings() }
+        val homeCategory = "$prefix 首页分类"
+        val editorCategory = "$prefix 编辑分类"
+        fun newCategory(name: String, action: String = "创建") {
+            awaitText("分类名称")
+            compose.onNodeWithTag("category-name").performTextReplacement(name)
+            Espresso.closeSoftKeyboard()
+            awaitText(action)
+            compose.onNodeWithText(action).performClick()
+        }
+        try {
+            compose.onNodeWithText("新增分类").assertDoesNotExist()
+            compose.onNodeWithText("所有分类").performClick()
+            compose.onNodeWithText("新增分类").performClick()
+            newCategory("  $homeCategory  ")
+            awaitText("这个分类还没有食谱")
+            compose.onNodeWithText("所有分类").performClick()
+            compose.onNodeWithText("全部食谱").performClick()
+            compose.onNodeWithText("所有分类").performClick()
+            compose.onNode(hasText(homeCategory) and hasAnyAncestor(isDialog())).performClick()
+            awaitText("这个分类还没有食谱")
+            compose.onNodeWithText("新建食谱").performClick()
+            val categoryField = compose.onNodeWithTag("recipe-category")
+            compose.onNodeWithTag("editor-list").performScrollToNode(hasTestTag("recipe-category"))
+            categoryField.assertTextContains(homeCategory).performClick()
+            awaitText("选择分类")
+            compose.onNodeWithText("新增分类").performClick()
+            newCategory(editorCategory)
+            awaitText(editorCategory)
+            categoryField.assertTextContains(editorCategory)
+
+            val editorList = compose.onNodeWithTag("editor-list")
+            editorList.performScrollToNode(hasTestTag("recipe-title"))
+            compose.onNodeWithTag("recipe-title").performTextReplacement(prefix)
+            Espresso.closeSoftKeyboard()
+            compose.onNodeWithText("暂存草稿").performClick()
+            awaitText("草稿箱")
+            compose.onNodeWithText(prefix).performClick()
+            awaitText("新建食谱")
+            awaitText(editorCategory)
+            editorList.performScrollToNode(hasTestTag("recipe-category"))
+            categoryField.assertTextContains(editorCategory)
+            compose.onNodeWithText("收录食谱").performClick()
+            awaitText("食谱详情")
+            awaitText("暂无烹饪步骤")
+            assertEquals(editorCategory, runBlocking { repo.observeLibrary().first().single { it.title == prefix }.category })
+        } finally {
+            runBlocking { settings.importSettings(before) }
+        }
+    }
+
+    @Test fun recipeCoverOpensFullScreenAndCanBeClosedByButtonOrBack() {
+        val dao = app.services.database.recipeDao()
+        val id = seed(empty = true)
+        runBlocking {
+            val row = requireNotNull(dao.getById(id)).recipe
+            dao.updateRecipe(row.copy(coverImageRef = "drawable:recipe_beef_stew"))
+        }
+        awaitText(prefix)
+        compose.onNodeWithTag("library-grid").performScrollToNode(hasText(prefix))
+        compose.onNodeWithText(prefix).performClick()
+        awaitRecipeContent()
+        val cover = compose.onNode(hasContentDescription(prefix) and hasClickAction())
+        cover.performClick()
+        compose.onNodeWithTag("photo-viewer").assertExists()
+        compose.onNodeWithContentDescription("关闭大图").performClick()
+        compose.onNodeWithTag("photo-viewer").assertDoesNotExist()
+        cover.performClick()
+        Espresso.pressBack()
+        compose.onNodeWithTag("photo-viewer").assertDoesNotExist()
+        compose.onNodeWithContentDescription("编辑").assertExists()
+    }
+
     @Test fun draftReopensPublishesEditsAndCompletesCookingWithCorrectNavigation() {
         try {
 

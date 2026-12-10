@@ -20,6 +20,7 @@ import com.ezmenu.app.data.local.relation.RecipeWithDetails
 import com.ezmenu.app.domain.SavedRecipeResult
 import com.ezmenu.app.domain.ServingsRules
 import com.ezmenu.app.navigation.Routes
+import com.ezmenu.app.data.repository.RecipeCategories
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,7 +81,7 @@ data class EditorUiState(
     val isPublished: Boolean = false,
     val loading: Boolean = true,
     val groups: List<IngredientGroupEntity> = listOf(IngredientGroupEntity(id=-1,recipeId=0,name="备料清单")),
-    val category: String = "家常菜",
+    val category: String = RecipeCategories.UNCATEGORIZED,
     val tagText: String = "",
     val autosavedAt: Long = 0,
 ) {
@@ -118,6 +119,7 @@ class RecipeEditorViewModel(
 ) : ViewModel() {
 
     private val editingId: Long? = savedStateHandle.get<Long>(Routes.ARG_RECIPE_ID)
+    private val initialCategory = savedStateHandle.get<String>(Routes.ARG_CATEGORY)
 
     private val _uiState = MutableStateFlow(EditorUiState())
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -137,11 +139,11 @@ class RecipeEditorViewModel(
             try {
                 if (editingId == null) {
                     val preferred = settings.defaultServings.first()
-                    // 新建：给一组空行，省得用户面对空白页
+                    // 新建时提供食材空行，烹饪步骤按需添加。
                     _uiState.update {
                         it.copy(
                             ingredients = List(3) { EditableIngredient(uid = nextUid()) },
-                            steps = listOf(EditableStep(uid = nextUid())),
+                            category = initialCategory ?: it.category,
                             servings = ServingsRules.clampEditor(preferred),
                         )
                     }
@@ -417,10 +419,6 @@ class RecipeEditorViewModel(
             _uiState.update { it.copy(toast = "请先填写菜谱名称") }
             return
         }
-        if (!asDraft && state.steps.none { it.title.isNotBlank() || it.body.isNotBlank() }) {
-            _uiState.update { it.copy(toast = "请至少填写一个烹饪步骤") }
-            return
-        }
         _uiState.update { it.copy(isSaving = true) }
         viewModelScope.launch {
             try {
@@ -464,7 +462,13 @@ class RecipeEditorViewModel(
                 )
             }
         }
-        val steps = state.steps.filter { it.title.isNotBlank() || it.body.isNotBlank() }.map { step ->
+        val steps = state.steps.mapNotNull { step ->
+            val originalStep = step.original
+            val hasContent = step.title.isNotBlank() || step.body.isNotBlank() || step.noteText.isNotBlank() ||
+                !step.imageRef.isNullOrBlank() || step.timerSeconds != null ||
+                !originalStep?.chipLabel.isNullOrBlank() || listOf(originalStep?.bulletsJson, originalStep?.materialChipsJson)
+                    .any { !it.isNullOrBlank() && it != "[]" }
+            if (!hasContent) return@mapNotNull null
             (step.original ?: StepEntity(recipeId = 0, title = "", body = "")).copy(
                 title = step.title, body = step.body, imageRef = step.imageRef,
                 timerSeconds = step.timerSeconds,

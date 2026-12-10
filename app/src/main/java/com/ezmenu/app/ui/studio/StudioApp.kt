@@ -66,7 +66,12 @@ import com.ezmenu.app.navigation.Routes
         }
     }
     val graph=remember(nav) { nav.createGraph(startDestination="library") {
-                composable("library") { CompositionLocalProvider(LocalCoverVisibility provides this) { LibraryChapter(open,editor,{selectTab("discover")},cook,{nav.navigate("drafts")}) } }
+                composable("library") {
+                    CompositionLocalProvider(LocalCoverVisibility provides this) {
+                        LibraryChapter(open, editor, { category -> nav.navigate(Routes.editor(null, category)) },
+                            { selectTab("discover") }, cook, { nav.navigate("drafts") })
+                    }
+                }
                 composable("discover") { InspirationChapter(open) }
                 composable("journal") { JournalChapter(onOpen={nav.navigate("entry/"+it)}, onDiscover={selectTab("discover")}) }
                 composable("profile") { ProfileChapter({nav.navigate("settings")},{nav.navigate("archive")},{nav.navigate("trash")},{nav.navigate("drafts")},{nav.navigate("about")}) }
@@ -84,7 +89,9 @@ import com.ezmenu.app.navigation.Routes
                 composable("share/{kind}/{id}?servings={servings}&session={session}",listOf(navArgument("kind"){type=NavType.StringType},navArgument("id"){type=NavType.LongType},navArgument("servings"){type=NavType.IntType;defaultValue=0},navArgument("session"){type=NavType.StringType;nullable=true;defaultValue=null})) { e ->
                     ShareChapter(e.arguments!!.getString("kind")!!,e.arguments!!.getLong("id"),e.arguments!!.getInt("servings"),e.arguments!!.getString("session")){nav.popBackStack()}
                 }
-                composable(Routes.EDITOR_NEW) { RecipeEditorScreen({nav.popBackStack()},{result -> nav.finishStudioEditor(result) },{nav.navigate("drafts")}) }
+                composable(Routes.EDITOR_NEW_PATTERN, listOf(navArgument(Routes.ARG_CATEGORY) {
+                    type = NavType.StringType; nullable = true; defaultValue = null
+                })) { RecipeEditorScreen({nav.popBackStack()},{result -> nav.finishStudioEditor(result) },{nav.navigate("drafts")}) }
                 composable(Routes.EDITOR_PATTERN,listOf(navArgument("recipeId"){type=NavType.LongType})) { RecipeEditorScreen({nav.popBackStack()},{result -> nav.finishStudioEditor(result) },{nav.navigate("drafts")}) }
                 composable("reminder/{sessionId}", listOf(navArgument("sessionId"){type=NavType.StringType})) { entry ->
                     CookingChapter(0, 0, { nav.popBackStack() }, { id ->
@@ -119,7 +126,7 @@ import com.ezmenu.app.navigation.Routes
     CompositionLocalProvider(LocalStudioFeedback provides feedback) {
     Scaffold(containerColor=MaterialTheme.colorScheme.surface,
         snackbarHost={
-            val footer=route==Routes.EDITOR_NEW||route==Routes.EDITOR_PATTERN||route?.startsWith("cook/")==true
+            val footer=route==Routes.EDITOR_NEW_PATTERN||route==Routes.EDITOR_PATTERN||route?.startsWith("cook/")==true
             val gap=if(footer)if(androidx.compose.ui.platform.LocalDensity.current.fontScale>1.3f)160.dp else 96.dp else 16.dp
             SnackbarHost(snack,Modifier.padding(bottom=gap)){data->Snackbar(data,shape=RoundedCornerShape(14.dp))}
         },

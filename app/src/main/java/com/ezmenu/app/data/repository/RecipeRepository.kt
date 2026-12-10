@@ -178,7 +178,7 @@ class RecipeRepository(val dao: RecipeDao, val journalDao: com.ezmenu.app.data.l
             StepView(
                 id = step.id,
                 index = index,
-                title = step.title,
+                title = step.title.ifBlank { "第 ${index + 1} 步" },
                 body = step.body,
                 imageRef = step.imageRef,
                 chipLabel = step.chipLabel,

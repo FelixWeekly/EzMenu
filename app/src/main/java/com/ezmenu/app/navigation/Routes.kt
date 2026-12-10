@@ -22,6 +22,8 @@ object Routes {
 
     const val DETAIL_PATTERN = "recipe/{recipeId}"
     const val EDITOR_NEW = "recipe/new"
+    const val ARG_CATEGORY = "category"
+    const val EDITOR_NEW_PATTERN = "$EDITOR_NEW?$ARG_CATEGORY={$ARG_CATEGORY}"
     const val EDITOR_PATTERN = "recipe/{recipeId}/edit"
     const val COOKING_PATTERN = "recipe/{recipeId}/cook"
 
@@ -31,7 +33,11 @@ object Routes {
 
     fun detail(recipeId: Long) = "recipe/$recipeId"
 
-    fun editor(recipeId: Long?) = if (recipeId == null) EDITOR_NEW else "recipe/$recipeId/edit"
+    fun editor(recipeId: Long?, category: String? = null): String = when {
+        recipeId != null -> "recipe/$recipeId/edit"
+        category.isNullOrBlank() -> EDITOR_NEW
+        else -> "$EDITOR_NEW?$ARG_CATEGORY=${android.net.Uri.encode(category)}"
+    }
 
     /** @param startStep 从第几步开始引导（0 基），详情页点某个步骤的计时器时用得上 */
     fun cooking(recipeId: Long, startStep: Int = 0, servings: Int? = null) =

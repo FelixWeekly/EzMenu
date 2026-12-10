@@ -43,10 +43,15 @@ class RecipeExport(private val context: Context) {
             add(Block("### " + group.name))
             items.forEach { add(Block("- " + it.name + " · " + amount(s, it))) }
         }
-        add(Block("## 做法"))
+        if (s.graph.orderedSteps.isNotEmpty()) add(Block("## 做法"))
         s.graph.orderedSteps.forEachIndexed { i, step ->
-            add(Block("### " + (i + 1) + ". " + step.title))
-            add(Block(step.body, step.imageRef, "第 " + (i + 1) + " 步 · " + step.title))
+            val number = "第 ${i + 1} 步"
+            val title = step.title.ifBlank { number }
+            add(Block("### " + if (step.title.isBlank()) title else "${i + 1}. $title"))
+            if (step.body.isNotBlank() || step.imageRef != null) {
+                val label = step.title.takeIf { it.isNotBlank() }?.let { "$number · $it" } ?: number
+                add(Block(step.body, step.imageRef, label))
+            }
             step.noteText?.let { add(Block("提示：" + it)) }
             step.timerSeconds?.let { add(Block("计时：" + it + " 秒")) }
         }

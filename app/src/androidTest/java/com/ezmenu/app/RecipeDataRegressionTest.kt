@@ -14,12 +14,16 @@ import com.ezmenu.app.data.local.dao.TagTriple
 import com.ezmenu.app.data.local.entity.*
 import com.ezmenu.app.data.repository.RecipeRepository
 import com.ezmenu.app.data.repository.SettingsRepository
+import com.ezmenu.app.data.repository.RecipeCategories
+import com.ezmenu.app.domain.model.RecipeSnapshot
 import com.ezmenu.app.domain.searchPattern
 import com.ezmenu.app.navigation.Routes
 import com.ezmenu.app.data.repository.CookingSessionRepository
 import com.ezmenu.app.ui.screens.editor.RecipeEditorViewModel
 import com.ezmenu.app.util.CoverReferences
 import com.ezmenu.app.util.ImageStorage
+import com.ezmenu.app.util.RecipeExport
+import java.time.YearMonth
 import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -129,15 +133,22 @@ class RecipeDataRegressionTest {
         assertEquals(1, repo.observeLibrary().first().size)
     }
 
-    @Test fun publishRejectsMissingTitleOrStepsAndMissingRecipeCannotOverwrite() = runBlocking {
+    @Test fun titleIsRequiredButStepsAreOptionalAndDeletedRecipeCannotBeOverwritten() = runBlocking {
         val vm = editor(null)
         withTimeout(10_000) { vm.uiState.first { !it.loading } }
+        assertTrue(vm.uiState.value.steps.isEmpty())
         vm.onPublish()
         assertFalse(vm.uiState.value.savedAndExit)
+        assertEquals("请先填写菜谱名称", vm.uiState.value.toast)
         vm.onTitleChange("只有标题")
+        vm.onAddStep()
         vm.onPublish()
-        assertEquals("请至少填写一个烹饪步骤", vm.uiState.value.toast)
-        assertTrue(repo.observeLibrary().first().isEmpty())
+        val saved = withTimeout(10_000) { vm.uiState.first { it.savedAndExit } }.savedResult!!
+        assertFalse(saved.isDraft)
+        val savedGraph = requireNotNull(repo.getForEditing(saved.recipeId))
+        assertTrue(savedGraph.steps.isEmpty())
+        val exported = RecipeExport(context).markdown(RecipeSnapshot(savedGraph, 2))
+        assertFalse(exported.readText().contains("## 做法"))
         val id = createRecipe()
         val editing = editor(id)
         withTimeout(10_000) { editing.uiState.first { !it.loading } }
@@ -146,6 +157,58 @@ class RecipeDataRegressionTest {
         withTimeout(10_000) { editing.uiState.first { !it.isSaving && it.toast != null } }
         assertFalse(editing.uiState.value.savedAndExit)
         assertEquals("回归炖菜", editing.uiState.value.title)
+    }
+
+    @Test fun nonTextStepsPersistAndClearingStepsKeepsAnActiveSnapshot() = runBlocking {
+        val id = createRecipe()
+        val vm = editor(id)
+        withTimeout(10_000) { vm.uiState.first { !it.loading } }
+        vm.uiState.value.steps.forEach { vm.onRemoveStep(it.uid) }
+        vm.onAddStep()
+        val uid = vm.uiState.value.steps.single().uid
+        vm.onStepChange(uid) { it.copy(imageRef = "drawable:recipe_beef_stew", noteText = "稍放凉", timerSeconds = 30) }
+        vm.onPublish()
+        withTimeout(10_000) { vm.uiState.first { it.savedAndExit } }
+        val step = requireNotNull(repo.getForEditing(id)).steps.single()
+        assertEquals("drawable:recipe_beef_stew", step.imageRef)
+        assertEquals("稍放凉", step.noteText)
+        assertEquals(30, step.timerSeconds)
+
+        val sessions = CookingSessionRepository(db, CookingSessionRepository.clock(context))
+        val active = sessions.start(id, 2)
+        val reopened = editor(id)
+        withTimeout(10_000) { reopened.uiState.first { !it.loading } }
+        reopened.onRemoveStep(reopened.uiState.value.steps.single().uid)
+        reopened.onPublish()
+        withTimeout(10_000) { reopened.uiState.first { it.savedAndExit } }
+        assertTrue(requireNotNull(repo.getForEditing(id)).steps.isEmpty())
+        val resumed = sessions.start(id, 2)
+        assertEquals(active.id, resumed.id)
+        assertEquals(30, RecipeSnapshot.decode(resumed.snapshot).graph.steps.single().timerSeconds)
+    }
+
+    @Test fun categoryCreationOrderAndViewsCarryIntoTheNextMonth() = runBlocking {
+        val before = settings.exportSettings()
+        var month = YearMonth.of(2000, 12)
+        val categories = RecipeCategories(db.recipeDao(), settings) { month }
+        val suffix = System.nanoTime()
+        val first = "早餐$suffix"
+        val second = "便当$suffix"
+        suspend fun order() = categories.rankedNames.first().filter { it == first || it == second }
+        try {
+            categories.add(first)
+            categories.add(second)
+            assertEquals(listOf(first, second), order())
+            categories.recordView(second)
+            categories.recordView(second)
+            assertEquals(listOf(second, first), order())
+            month = month.plusMonths(1)
+            assertEquals(listOf(second, first), order())
+            categories.recordView(first)
+            assertEquals(listOf(first, second), order())
+        } finally {
+            settings.importSettings(before)
+        }
     }
 
     @Test fun databaseSearchMatchesAllFieldsAndLiteralWildcardsWithoutDraftsOrDuplicates() = runBlocking {

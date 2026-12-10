@@ -29,4 +29,5 @@ class ServiceLocator(context: Context) {
     val journalRepository by lazy { com.ezmenu.app.data.repository.JournalRepository(database.journalDao()) }
 
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(appContext) }
+    val recipeCategories by lazy { com.ezmenu.app.data.repository.RecipeCategories(database.recipeDao(), settingsRepository) }
 }

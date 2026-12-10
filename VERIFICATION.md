@@ -1,8 +1,12 @@
 # 旬食 · EzMenu 验证记录
 
+## 2026-12-10 · 1.3 分类与食谱回归
+
+1.3 使用 versionCode 5。分类回归覆盖创建顺序、上月排序、次月重新计数和备份往返。食谱回归覆盖无步骤发布、删除最后一步后继续烹饪、大图关闭和编辑导航。构建与覆盖升级结果随包提供。[1.3 验收摘要](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3/verification.json)
+
 ## 2026-12-02 · 1.2 投入使用前验收
 
-当前源码及交付 APK 均为 **1.2 / versionCode 4**。本节对应 [1.2 安装包与清单](https://github.com/FelixWeekly/EzMenu/releases/tag/v1.2)，下方日期更早的章节保留当时使用的包名、用例数与结果。应用依然离线运行，数据库维持 v2 以及原有的 1→2 迁移。
+本节对应 **1.2 / versionCode 4** 的源码与交付 APK。应用离线运行，数据库版本为 v2，支持 1→2 迁移。[1.2 安装包与清单](https://github.com/FelixWeekly/EzMenu/releases/tag/v1.2)
 
 本节引用的摘要和日志随源码保存在 `docs/verification/1.2/`。完整截图与导出样本可从 [1.2 验收证据包](https://github.com/FelixWeekly/EzMenu/releases/download/v1.2/EzMenu-1.2-validation.zip) 下载。下方历史章节中的 `build/`、`shots/` 路径供本地复现时查阅。
 

@@ -59,11 +59,15 @@ val StudioMargin = 20.dp
         colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surfaceContainerLow,unfocusedContainerColor=MaterialTheme.colorScheme.surfaceContainerLow,
             focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
 }
-@Composable fun ChoicePill(label: String,selected: Boolean,onClick: ()->Unit) {
+@Composable fun ChoicePill(label: String,selected: Boolean,trailingIcon: MsGlyph? = null,onClick: ()->Unit) {
     Surface(onClick,modifier=Modifier.semantics { this.selected = selected },shape=RoundedCornerShape(50),color=animateColorAsState(if(selected)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,tween(180),label="filter").value,
         border=BorderStroke(.75.dp,if(selected)MaterialTheme.colorScheme.primary.copy(alpha=.22f)else MaterialTheme.colorScheme.outlineVariant.copy(alpha=.3f)),
         contentColor=if(selected)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) {
-        Box(Modifier.defaultMinSize(minHeight=48.dp).padding(horizontal=16.dp,vertical=10.dp),contentAlignment=Alignment.Center){Text(label,style=MaterialTheme.typography.titleSmall)}
+        Row(Modifier.defaultMinSize(minHeight=48.dp).padding(horizontal=16.dp,vertical=10.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+            Text(label,style=MaterialTheme.typography.titleSmall)
+            trailingIcon?.let { MsIcon(it, size = 16.dp) }
+        }
     }
 }
 @Composable fun SectionTitle(title: String, modifier: Modifier = Modifier, action: (@Composable ()->Unit)? = null) {

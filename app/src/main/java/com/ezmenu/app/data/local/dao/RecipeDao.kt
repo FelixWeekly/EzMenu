@@ -50,8 +50,12 @@ interface RecipeDao {
     @Query("SELECT id, title, coverImageRef, cookTimeMinutes FROM recipes WHERE id IN (:ids) AND isDraft=0 AND trashedAt IS NULL")
     fun recommendationCards(ids: List<Long>): Flow<List<RecommendationCard>>
 
-    @Query("SELECT DISTINCT category FROM recipes WHERE isDraft=0 AND trashedAt IS NULL AND origin!='BUILTIN' ORDER BY category")
-    fun categories(): Flow<List<String>>
+    @Query("""
+        SELECT category AS name, MIN(createdAt) AS createdAt FROM recipes
+        WHERE trashedAt IS NULL AND origin!='BUILTIN'
+        GROUP BY category ORDER BY MIN(createdAt), MIN(id), category
+    """)
+    fun categories(): Flow<List<RecipeCategoryCreation>>
 
 
     @Transaction
@@ -314,6 +318,8 @@ interface RecipeDao {
 
 /** 保存菜谱时用的标签三元组（名字 + 调性 + 顺序由调用方列表决定）。 */
 data class TagTriple(val name: String, val kind: com.ezmenu.app.data.local.entity.TagKind)
+
+data class RecipeCategoryCreation(val name: String, val createdAt: Long)
 
 data class RecommendationCard(val id: Long, val title: String, val coverImageRef: String?, val cookTimeMinutes: Int)
 

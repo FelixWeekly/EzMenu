@@ -29,6 +29,9 @@ import com.ezmenu.app.data.repository.*
 import com.ezmenu.app.domain.*
 import com.ezmenu.app.domain.model.RecipeSnapshot
 import com.ezmenu.app.ui.components.EzPhoto
+import androidx.compose.ui.res.painterResource
+import com.ezmenu.app.R
+import com.ezmenu.app.data.repository.RecipeCategories
 import com.ezmenu.app.util.CookingAlarms
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -51,8 +54,8 @@ import kotlinx.coroutines.flow.map
                 Text((index+1).toString().padStart(2,'0'),style=MaterialTheme.typography.headlineMedium,color=MaterialTheme.colorScheme.primary)
                 Text(step.title,style=MaterialTheme.typography.titleMedium)
             }
-            Text(step.body,style=MaterialTheme.typography.bodyMedium)
-            if(step.imageRef!=null)EzPhoto(step.imageRef,step.title,Modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(12.dp)))
+            if (step.body.isNotBlank()) Text(step.body,style=MaterialTheme.typography.bodyMedium)
+            if(step.imageRef!=null)EzPhoto(step.imageRef,step.title,Modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(12.dp)),previewable=true)
             step.noteText?.takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
             step.timerSeconds?.let{Text("计时 · "+stepDurationLabel(it),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)}
         }}
@@ -88,6 +91,11 @@ import kotlinx.coroutines.flow.map
     val displayed = if (sameRecipe) currentSnapshot?.graph ?: g else g
     val servings = resumed?.servings ?: n.coerceAtLeast(1)
     val detail = remember(displayed, servings) { s.recipeRepository.detailFromGraph(displayed, servings) }
+    val copyHasSteps by remember(personalCopy) {
+        personalCopy?.let { copyId -> s.database.recipeDao().observeById(copyId).map { it?.steps?.isNotEmpty() == true } }
+            ?: kotlinx.coroutines.flow.flowOf(false)
+    }.collectAsStateWithLifecycle(false)
+    val canStart = if (resumed != null || personalCopy == null) detail.steps.isNotEmpty() else copyHasSteps
     val prepared = remember(resumed?.checkedJson, checked) { resumed?.preparedIds() ?: checked.toSet() }
     var conflict by remember { mutableStateOf<CookingSession?>(null) }
     var opening by remember { mutableStateOf(false) }
@@ -117,10 +125,10 @@ import kotlinx.coroutines.flow.map
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text("耗时",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(r.cookTimeMinutes.toString()+" 分钟",style=MaterialTheme.typography.titleMedium)}
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text("难度",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(r.difficulty.ifBlank{"—"},style=MaterialTheme.typography.titleMedium)}
-                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text("分类",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(r.category.takeUnless{it=="全部"}?:"未分类",style=MaterialTheme.typography.titleMedium)}
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text("分类",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(r.category.takeIf{RecipeCategories.isCategoryName(it)}?:RecipeCategories.UNCATEGORIZED_LABEL,style=MaterialTheme.typography.titleMedium)}
             }
-            Button({cooking()},Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp),enabled=!opening && n > 0 && detail.steps.isNotEmpty()){
-                MsIcon(MsGlyph.PlayCircle);Spacer(Modifier.width(8.dp));Text(if(detail.steps.isEmpty())"暂无烹饪步骤" else if (sameRecipe) "继续烹饪" else "开始烹饪")
+            Button({cooking()},Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(14.dp),enabled=!opening && n > 0 && canStart){
+                MsIcon(MsGlyph.PlayCircle);Spacer(Modifier.width(8.dp));Text(if(!canStart)"暂无烹饪步骤" else if (sameRecipe) "继续烹饪" else "开始烹饪")
             }
             if (personalCopy != null) OutlinedButton({ personalCopy?.let(onOpenCopy) }, Modifier.fillMaxWidth()) { Text("查看我的版本") }
             else if(built)OutlinedButton({scope.launch{val copy=personal();onEdit(copy)}},Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(14.dp)){MsIcon(MsGlyph.Add);Spacer(Modifier.width(8.dp));Text("收录食谱")}
@@ -138,14 +146,18 @@ import kotlinx.coroutines.flow.map
     Column {
         StudioTopBar(if(built)"内置食谱" else "食谱详情",onBack,actions={
             if(!built)FavoriteAction(r.isFavorite){scope.launch{s.recipeRepository.setFavorite(id,!r.isFavorite)}}
-            StudioAction(MsGlyph.HistoryEdu,"编辑",{scope.launch{onEdit(personal())}})
+            IconButton({ scope.launch { onEdit(personal()) } }) {
+                // Align the vector's visible center with the Material Symbols beside it.
+                Icon(painterResource(R.drawable.ic_edit_outline), "编辑", Modifier.size(20.dp).offset(y = 2.dp),
+                    tint = MaterialTheme.colorScheme.onSurface)
+            }
             StudioAction(MsGlyph.Share,"分享",{onShare(id, servings, resumed?.id)}, enabled = resumed != null || n > 0)
         })
         LazyColumn(Modifier.testTag("recipe-content"),contentPadding=PaddingValues(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
             item { if(wide) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                Box(Modifier.weight(1f).padding(start=StudioMargin,top=20.dp)){EzPhoto(r.coverImageRef,r.title,Modifier.fillMaxWidth().aspectRatio(1.05f).coverTransition(id).clip(RoundedCornerShape(18.dp)),placeholderLabel=r.title)}
+                Box(Modifier.weight(1f).padding(start=StudioMargin,top=20.dp)){EzPhoto(r.coverImageRef,r.title,Modifier.fillMaxWidth().aspectRatio(1.05f).coverTransition(id).clip(RoundedCornerShape(18.dp)),placeholderLabel=r.title,previewable=true)}
                 Box(Modifier.weight(1f)){intro()}
-            } else Column { EzPhoto(r.coverImageRef,r.title,Modifier.fillMaxWidth().aspectRatio(1.6f).coverTransition(id),placeholderLabel=r.title);intro() } }
+            } else Column { EzPhoto(r.coverImageRef,r.title,Modifier.fillMaxWidth().aspectRatio(1.6f).coverTransition(id),placeholderLabel=r.title,previewable=true);intro() } }
             item{Column(Modifier.padding(horizontal=StudioMargin),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 val portions: @Composable () -> Unit = {
                     if (resumed == null) ServingsControl(servings, { n = it })
@@ -159,17 +171,17 @@ import kotlinx.coroutines.flow.map
                     if (resumed == null) checked = if (ingredient in checked) checked - ingredient else checked + ingredient
                     else scope.launch { s.cookingSessions.toggleIngredient(resumed.id, ingredient) }
                 }
-                SectionTitle("烹饪步骤")
+                if (detail.steps.isNotEmpty()) SectionTitle("烹饪步骤")
                 detail.steps.forEachIndexed{index,step->Paper(Modifier.fillMaxWidth()){
                     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
                         Text((index+1).toString().padStart(2,'0'),style=MaterialTheme.typography.headlineMedium,color=MaterialTheme.colorScheme.primary)
                         Text(step.title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                     }
-                    Text(step.body,style=MaterialTheme.typography.bodyMedium)
-                    if(step.imageRef!=null)EzPhoto(step.imageRef,step.title,Modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(12.dp)))
+                    if (step.body.isNotBlank()) Text(step.body,style=MaterialTheme.typography.bodyMedium)
+                    if(step.imageRef!=null)EzPhoto(step.imageRef,step.title,Modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(12.dp)),previewable=true)
                     step.noteText?.takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                     if (step.timerSeconds != null && sameRecipe) Text("计时 · " + stepDurationLabel(step.timerSeconds), style = MaterialTheme.typography.labelMedium)
-                    if(step.timerSeconds!=null && !sameRecipe)FilledTonalButton({cooking(index,true)},enabled=!opening && n > 0,shape=RoundedCornerShape(10.dp)){MsIcon(MsGlyph.Timer,size=18.dp);Spacer(Modifier.width(6.dp));Text("计时 · "+stepDurationLabel(step.timerSeconds))}
+                    if(step.timerSeconds!=null && !sameRecipe)FilledTonalButton({cooking(index,true)},enabled=!opening && n > 0 && canStart,shape=RoundedCornerShape(10.dp)){MsIcon(MsGlyph.Timer,size=18.dp);Spacer(Modifier.width(6.dp));Text("计时 · "+stepDurationLabel(step.timerSeconds))}
                 }}
                 if(!built)TextButton({deleting=true}){Text("移入回收站",color=MaterialTheme.colorScheme.error)}
             }}
@@ -258,8 +270,16 @@ import kotlinx.coroutines.flow.map
             },label="cooking-step"){visibleIndex->
                 val visibleStep=steps[visibleIndex]
                 Column(verticalArrangement=Arrangement.spacedBy(18.dp)){
-                    EditorialHeading(visibleStep.title,subtitle="第 "+(visibleIndex+1)+" / "+steps.size+" 步")
-                    Paper(Modifier.fillMaxWidth()){Text(visibleStep.body,style=MaterialTheme.typography.bodyLarge);visibleStep.noteText?.let{Text(it,color=MaterialTheme.colorScheme.onSurfaceVariant)};if(visibleStep.imageRef!=null)EzPhoto(visibleStep.imageRef,visibleStep.title,Modifier.fillMaxWidth().aspectRatio(1.5f).clip(RoundedCornerShape(12.dp)))}
+                    val stepTitle = visibleStep.title.ifBlank { "第 ${visibleIndex + 1} 步" }
+                    EditorialHeading(stepTitle,subtitle="第 "+(visibleIndex+1)+" / "+steps.size+" 步")
+                    if (visibleStep.body.isNotBlank() || !visibleStep.noteText.isNullOrBlank() || visibleStep.imageRef != null) {
+                        Paper(Modifier.fillMaxWidth()) {
+                            if (visibleStep.body.isNotBlank()) Text(visibleStep.body, style = MaterialTheme.typography.bodyLarge)
+                            visibleStep.noteText?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            if (visibleStep.imageRef != null) EzPhoto(visibleStep.imageRef, stepTitle,
+                                Modifier.fillMaxWidth().aspectRatio(1.5f).clip(RoundedCornerShape(12.dp)), previewable = true)
+                        }
+                    }
                 }
             }}
             if(active.status=="INTERRUPTED")item{EmptyChapter("上次烹饪被设备重启中断","计时已暂停。确认食物状态后，再恢复计时。","恢复烹饪",{scope.launch{s.cookingSessions.confirmResume(active.id)}})}
@@ -287,7 +307,8 @@ import kotlinx.coroutines.flow.map
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         MsIcon(MsGlyph.Schedule, tint = MaterialTheme.colorScheme.primary)
                         Column(Modifier.weight(1f)) {
-                            Text("第 ${other.stepIndex + 1} 步 · ${steps[other.stepIndex].title}", style = MaterialTheme.typography.titleSmall)
+                            val title = steps[other.stepIndex].title.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                            Text("第 ${other.stepIndex + 1} 步$title", style = MaterialTheme.typography.titleSmall)
                             val remaining = remainingSeconds(other, s.cookingSessions)
                             Text(if (other.state == "DONE") "计时已到" else "剩余 " + stepDurationLabel(remaining.toInt()),
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)

@@ -41,9 +41,10 @@ class CookingAlarms(private val context: Context) {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val open = PendingIntent.getActivity(context, 0, destination, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val stepLabel = stepTitle.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
         val n=NotificationCompat.Builder(context,"cooking").setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(recipeTitle + " · 计时结束")
-            .setContentText("第" + (timer.stepIndex + 1) + "步 · " + stepTitle)
+            .setContentText("第${timer.stepIndex + 1}步$stepLabel")
             .setContentIntent(open).setAutoCancel(true).build()
         try { notifications.notify((timer.sessionId+timer.stepIndex).hashCode(),n) } catch (_: SecurityException) { }
     }

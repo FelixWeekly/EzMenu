@@ -20,6 +20,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ArchiveAcceptanceTest {
+    @Test fun emptyCategoriesAndLegacyRecipeCategoriesSurviveBackup(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<EzMenuApplication>()
+        val temp = java.nio.file.Files.createTempDirectory(app.cacheDir.toPath(), "category-backup-").toFile()
+        val isolated = object : ContextWrapper(app) { override fun getFilesDir() = temp }
+        val db = Room.inMemoryDatabaseBuilder(app, EzMenuDatabase::class.java).build()
+        val settings = app.services.settingsRepository
+        val before = settings.exportSettings()
+        try {
+            val categories = com.ezmenu.app.data.repository.RecipeCategories(db.recipeDao(), settings)
+            db.recipeDao().saveFullGraph(RecipeEntity(title = "旧食谱", category = "以前的分类", isDraft = true),
+                emptyList(), emptyList(), emptyList(), emptyList())
+            val name = "备份分类${System.nanoTime()}"
+            assertEquals(name, categories.add("  $name  "))
+            assertEquals(name, categories.add(name))
+            assertEquals(1, categories.names.first().count { it == name })
+            assertTrue("以前的分类" in categories.names.first())
+
+            val archive = ArchiveRepository(isolated, db, settings)
+            val backup = archive.export(File(temp, "categories.ezmenu"))
+            settings.importSettings(before)
+            assertFalse(name in categories.names.first())
+            archive.restore(backup)
+            assertEquals(1, categories.names.first().count { it == name })
+            assertTrue("以前的分类" in categories.names.first())
+        } finally {
+            settings.importSettings(before)
+            db.close()
+            temp.deleteRecursively()
+        }
+    }
+
     @Test fun largeArchiveAndPreviousCopyRoundTrip(): Unit = runBlocking {
         val app = ApplicationProvider.getApplicationContext<EzMenuApplication>()
         val temp = java.nio.file.Files.createTempDirectory(app.cacheDir.toPath(), "large-backup-").toFile()

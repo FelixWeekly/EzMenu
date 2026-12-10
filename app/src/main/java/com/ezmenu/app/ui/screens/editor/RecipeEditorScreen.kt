@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ezmenu.app.domain.SavedRecipeResult
+import com.ezmenu.app.data.repository.RecipeCategories
 import com.ezmenu.app.ui.components.EzPhoto
 import com.ezmenu.app.ui.studio.*
 import com.ezmenu.app.util.ImageStorage
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.first
     var importBusy by remember{mutableStateOf(false)};var imageStep by rememberSaveable{mutableStateOf<Long?>(null)}
     var discard by remember{mutableStateOf(false)};var timerStep by remember{mutableStateOf<Long?>(null)}
     var timerText by remember{mutableStateOf("")};var batchPreview by remember{mutableStateOf<List<EditableIngredient>?>(null)}
+    var chooseCategory by rememberSaveable { mutableStateOf(false) }
     val large=LocalDensity.current.fontScale>1.3f
     var leaving by remember { mutableStateOf(false) }
     val enabled=!state.loading&&!state.isSaving&&state.loadError==null&&!importBusy&&!leaving
@@ -94,9 +96,9 @@ import kotlinx.coroutines.flow.first
                 }
                 if(importBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
                 HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.3f))
-                if(large){EditorField(state.category,viewModel::onCategoryChange,Modifier.fillMaxWidth(),label={Text("分类")},singleLine=true,enabled=enabled);EditorField(state.tagText,viewModel::onTagsChange,Modifier.fillMaxWidth(),label={Text("标签")},enabled=enabled)}
+                if(large){CategoryField(state.category,Modifier.fillMaxWidth(),enabled){chooseCategory=true};EditorField(state.tagText,viewModel::onTagsChange,Modifier.fillMaxWidth(),label={Text("标签")},enabled=enabled)}
                 else Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                    EditorField(state.category,viewModel::onCategoryChange,Modifier.weight(1f),label={Text("分类")},singleLine=true,enabled=enabled)
+                    CategoryField(state.category,Modifier.weight(1f),enabled){chooseCategory=true}
                     EditorField(state.tagText,viewModel::onTagsChange,Modifier.weight(1f),label={Text("标签")},enabled=enabled)
                 }
                 if(large){EditorField(state.cookMinutes.toString(),{viewModel.onCookMinutesChange(it.toIntOrNull()?.coerceIn(0,1440)?:0)},Modifier.fillMaxWidth(),label={Text("耗时（分钟）")},singleLine=true);ServingsControl(state.servings,{viewModel.onServingsDelta(it-state.servings)}, range = ServingsRules.EDITOR_RANGE)}
@@ -120,7 +122,7 @@ import kotlinx.coroutines.flow.first
                 item(key="add"+group.id){OutlinedButton({viewModel.onAddIngredientToGroup(group.id)}){Text("＋ 添加食材")}}
             }
             item{TextButton({viewModel.onAddGroup("新的分组")}){Text("＋ 新建食材分组")}}
-            item{SectionTitle("烹饪步骤")}
+            item{SectionTitle("烹饪步骤（选填）")}
             items(state.steps,key={"step"+it.uid}){step->Paper{
                 Text("第 "+(state.steps.indexOf(step)+1)+" 步",style=MaterialTheme.typography.headlineSmall)
                 EditorField(step.title,{v->viewModel.onStepChange(step.uid){it.copy(title=v)}},Modifier.fillMaxWidth(),label={Text("步骤标题")})
@@ -145,6 +147,10 @@ import kotlinx.coroutines.flow.first
             Button(viewModel::onPublish,Modifier.weight(1f),enabled=enabled){AnimatedContent(state.isSaving,label="save-state"){saving->Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){if(saving)CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp,color=MaterialTheme.colorScheme.onPrimary);Text(if(saving)"正在保存…" else if(state.isPublished)"保存修改" else "收录食谱")}}}
         }
     }
+    if (chooseCategory && !state.loading) RecipeCategoryDialog(current = state.category, onSelect = { name ->
+        viewModel.onCategoryChange(name)
+        chooseCategory = false
+    }, onDismiss = { chooseCategory = false })
     if(discard)AlertDialog(onDismissRequest={discard=false},title={Text("放弃这次编辑？")},text={Text("未保存的编辑草稿将被移除。")},confirmButton={TextButton({
         if (!leaving) { leaving = true; scope.launch {
             try { discard = false; if (viewModel.discardDraft()) onBack() }
@@ -157,6 +163,22 @@ import kotlinx.coroutines.flow.first
         if(preview==null)EditorField(state.batchText,viewModel::onBatchTextChange,label={Text("每行一种，如：鸡蛋 2个")},minLines=5)
         else LazyColumn{items(preview.size){i->val row=preview[i];EditorField(row.name,{v->batchPreview=preview.mapIndexed{j,r->if(i==j)r.copy(name=v)else r}},label={Text("食材")});EditorField(row.amountText,{v->batchPreview=preview.mapIndexed{j,r->if(i==j)r.copy(amountText=v,isRawAmount=v.toDoubleOrNull()==null)else r}},label={Text("数量 / 描述")});EditorField(row.unit,{v->batchPreview=preview.mapIndexed{j,r->if(i==j)r.copy(unit=v)else r}},label={Text("单位")})}}
     },confirmButton={TextButton({val preview=batchPreview;if(preview==null)batchPreview=state.batchText.lines().map{it.trim()}.filter{it.isNotBlank()}.mapIndexed{i,line->RecipeEditorViewModel.parseIngredientLine(line,i.toLong())}else{viewModel.onApplyParsed(preview);batchPreview=null}},enabled=state.batchText.isNotBlank()){Text(if(batchPreview==null)"预览解析" else "确认录入")}},dismissButton={TextButton({viewModel.onCloseBatchSheet();batchPreview=null}){Text("取消")}})
+}
+
+@Composable
+private fun CategoryField(category: String, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
+    val label = category.takeIf { RecipeCategories.isCategoryName(it) } ?: RecipeCategories.UNCATEGORIZED_LABEL
+    Surface(onClick, modifier.testTag("recipe-category"), enabled = enabled, shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("分类", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(label, style = MaterialTheme.typography.bodyMedium)
+            }
+            MsIcon(MsGlyph.ChevronRight, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable private fun EditorField(value: String,onValueChange: (String)->Unit,modifier: Modifier=Modifier,label: @Composable ()->Unit,minLines: Int=1,singleLine: Boolean=false,enabled: Boolean=true){
