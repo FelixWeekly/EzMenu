@@ -99,7 +99,19 @@ import kotlinx.coroutines.flow.map
     val prepared = remember(resumed?.checkedJson, checked) { resumed?.preparedIds() ?: checked.toSet() }
     var conflict by remember { mutableStateOf<CookingSession?>(null) }
     var opening by remember { mutableStateOf(false) }
-    suspend fun personal(): Long = s.database.recipeDao().collectBuiltin(id)
+    val feedback = LocalStudioFeedback.current
+    var writing by remember { mutableStateOf(false) }
+    fun updateRecipe(action: suspend () -> Unit) {
+        if (writing) return
+        writing = true
+        scope.launch {
+            try { action() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { feedback("食谱操作失败，请重试") }
+            finally { writing = false; deleting = false }
+        }
+    }
+    fun editPersonal() = updateRecipe { onEdit(s.database.recipeDao().collectBuiltin(id)) }
     fun cooking(step: Int = 0, timer: Boolean = false) {
         if (opening) return
         opening = true
@@ -131,7 +143,7 @@ import kotlinx.coroutines.flow.map
                 MsIcon(MsGlyph.PlayCircle);Spacer(Modifier.width(8.dp));Text(if(!canStart)"暂无烹饪步骤" else if (sameRecipe) "继续烹饪" else "开始烹饪")
             }
             if (personalCopy != null) OutlinedButton({ personalCopy?.let(onOpenCopy) }, Modifier.fillMaxWidth()) { Text("查看我的版本") }
-            else if(built)OutlinedButton({scope.launch{val copy=personal();onEdit(copy)}},Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(14.dp)){MsIcon(MsGlyph.Add);Spacer(Modifier.width(8.dp));Text("收录食谱")}
+            else if(built)OutlinedButton({editPersonal()},Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(14.dp)){MsIcon(MsGlyph.Add);Spacer(Modifier.width(8.dp));Text("收录食谱")}
             latest?.let{log->Surface(shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.surfaceContainerLow){
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("上次下厨",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary);Text(dateLabel(log.cookedAt),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
@@ -145,8 +157,8 @@ import kotlinx.coroutines.flow.map
     }
     Column {
         StudioTopBar(if(built)"内置食谱" else "食谱详情",onBack,actions={
-            if(!built)FavoriteAction(r.isFavorite){scope.launch{s.recipeRepository.setFavorite(id,!r.isFavorite)}}
-            IconButton({ scope.launch { onEdit(personal()) } }) {
+            if(!built)FavoriteAction(r.isFavorite){updateRecipe { s.recipeRepository.setFavorite(id, !r.isFavorite) }}
+            IconButton(::editPersonal, enabled = !writing) {
                 // Align the vector's visible center with the Material Symbols beside it.
                 Icon(painterResource(R.drawable.ic_edit_outline), "编辑", Modifier.size(20.dp).offset(y = 2.dp),
                     tint = MaterialTheme.colorScheme.onSurface)
@@ -194,7 +206,7 @@ import kotlinx.coroutines.flow.map
             confirmButton = { TextButton({ conflict = null; onCook(existing.recipeId, existing.servings) }) { Text("继续那道菜") } },
             dismissButton = { TextButton({ conflict = null }) { Text("留在当前食谱") } })
     }
-    if(deleting)AlertDialog(onDismissRequest={deleting=false},title={Text("移入回收站？")},text={Text("食谱可以恢复，已有料理手记会保留。")},confirmButton={TextButton({scope.launch{s.database.recipeDao().trash(id,System.currentTimeMillis());onBack()}}){Text("移入回收站")}},dismissButton={TextButton({deleting=false}){Text("取消")}})
+    if(deleting)AlertDialog(onDismissRequest={deleting=false},title={Text("移入回收站？")},text={Text("食谱可以恢复，已有料理手记会保留。")},confirmButton={TextButton({updateRecipe { s.database.recipeDao().trash(id, System.currentTimeMillis()); onBack() }}){Text("移入回收站")}},dismissButton={TextButton({deleting=false}){Text("取消")}})
 }
 
 @OptIn(ExperimentalLayoutApi::class)

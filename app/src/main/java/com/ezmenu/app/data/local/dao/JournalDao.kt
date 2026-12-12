@@ -10,7 +10,7 @@ data class JournalListItem(
 )
 
 data class JournalDish(val recipeId: Long?, val title: String, val meals: Int)
-data class DraftListing(val listKey: String, val recipeId: Long?, val title: String, val updatedAt: Long)
+data class DraftListing(val listKey: String, val recipeId: Long?, val title: String, val updatedAt: Long, val isRecipeDraft: Boolean)
 
 @Dao
 interface JournalDao {
@@ -44,21 +44,46 @@ interface JournalDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertEntry(entry: CookLogEntity): Long
     @Query("UPDATE cook_logs SET note=:note,nextTime=:nextTime,photosJson=:photos WHERE id=:id")
     suspend fun reflection(id: Long, note: String, nextTime: String, photos: String): Int
+    @Query("DELETE FROM cook_logs WHERE id=:id")
+    suspend fun deleteEntryRow(id: Long): Int
+
+    @Query("UPDATE recipes SET cookCount=MAX(0, cookCount-1) WHERE id=:recipeId")
+    suspend fun decrementCookCount(recipeId: Long)
+
+    @Query("DELETE FROM cooking_timers WHERE sessionId IN (SELECT id FROM cooking_sessions WHERE id=:id AND status='COMPLETED')")
+    suspend fun deleteCompletedTimers(id: String)
+    @Query("DELETE FROM cooking_sessions WHERE id=:id AND status='COMPLETED'")
+    suspend fun deleteCompletedSession(id: String)
+
+    @Transaction
+    suspend fun deleteEntry(id: Long) {
+        val log = requireNotNull(entry(id)) { "手记不存在" }
+        check(deleteEntryRow(id) == 1)
+        log.recipeId?.let { decrementCookCount(it) }
+        log.sessionId?.let {
+            deleteCompletedTimers(it)
+            deleteCompletedSession(it)
+        }
+    }
+
     @Query("SELECT COUNT(*) FROM cook_logs WHERE source='USER'") fun personalCount(): Flow<Int>
     @Query("SELECT COUNT(*) FROM cook_logs WHERE source='LEGACY'") fun legacyCount(): Flow<Int>
 
     @Query("SELECT * FROM editor_drafts ORDER BY updatedAt DESC") fun drafts(): Flow<List<EditorDraftEntity>>
     @Query("""
-        SELECT 'edit:' || d.key AS listKey, d.recipeId, d.title, d.updatedAt
+        SELECT 'edit:' || d.key AS listKey, d.recipeId, d.title, d.updatedAt, COALESCE(r.isDraft,0) AS isRecipeDraft
         FROM editor_drafts d LEFT JOIN recipes r ON r.id=d.recipeId
         WHERE d.recipeId IS NULL OR (r.id IS NOT NULL AND r.trashedAt IS NULL)
         UNION ALL
-        SELECT 'recipe:' || r.id, r.id, r.title, r.updatedAt FROM recipes r
-        WHERE r.isDraft=1 AND r.trashedAt IS NULL AND r.origin!='BUILTIN'
+        SELECT 'recipe:' || r.id, r.id, r.title, r.updatedAt, r.isDraft FROM recipes r
+        WHERE NOT :editsOnly AND r.isDraft=1 AND r.trashedAt IS NULL AND r.origin!='BUILTIN'
           AND NOT EXISTS(SELECT 1 FROM editor_drafts d WHERE d.recipeId=r.id)
         ORDER BY updatedAt DESC, listKey LIMIT :limit
     """)
-    fun draftListings(limit: Int): Flow<List<DraftListing>>
+    fun draftListings(limit: Int, editsOnly: Boolean = false): Flow<List<DraftListing>>
+    @Query("SELECT key FROM editor_drafts") suspend fun draftKeys(): List<String>
+    @Query("UPDATE editor_drafts SET payload=:payload WHERE key=:key")
+    suspend fun updateDraftPayload(key: String, payload: String)
     @Query("SELECT * FROM editor_drafts WHERE key=:key") suspend fun draft(key: String): EditorDraftEntity?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun saveDraft(draft: EditorDraftEntity)
     @Query("DELETE FROM editor_drafts WHERE key=:key") suspend fun deleteDraft(key: String)

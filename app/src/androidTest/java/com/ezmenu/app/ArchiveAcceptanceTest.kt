@@ -28,7 +28,7 @@ class ArchiveAcceptanceTest {
         val settings = app.services.settingsRepository
         val before = settings.exportSettings()
         try {
-            val categories = com.ezmenu.app.data.repository.RecipeCategories(db.recipeDao(), settings)
+            val categories = com.ezmenu.app.data.repository.RecipeCategories(db, settings)
             db.recipeDao().saveFullGraph(RecipeEntity(title = "旧食谱", category = "以前的分类", isDraft = true),
                 emptyList(), emptyList(), emptyList(), emptyList())
             val name = "备份分类${System.nanoTime()}"
@@ -37,13 +37,19 @@ class ArchiveAcceptanceTest {
             assertEquals(1, categories.names.first().count { it == name })
             assertTrue("以前的分类" in categories.names.first())
 
+            categories.rename("以前的分类", "改名后的分类")
+            categories.recordView(name)
             val archive = ArchiveRepository(isolated, db, settings)
             val backup = archive.export(File(temp, "categories.ezmenu"))
-            settings.importSettings(before)
+            categories.delete(name)
             assertFalse(name in categories.names.first())
+            categories.delete("改名后的分类")
             archive.restore(backup)
             assertEquals(1, categories.names.first().count { it == name })
-            assertTrue("以前的分类" in categories.names.first())
+            assertFalse("以前的分类" in categories.names.first())
+            assertTrue("改名后的分类" in categories.names.first())
+            assertEquals("改名后的分类", db.recipeDao().observeDrafts().first().single().recipe.category)
+            assertEquals(name, categories.rankedNames.first().first { it == name || it == "改名后的分类" })
         } finally {
             settings.importSettings(before)
             db.close()

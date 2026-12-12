@@ -27,6 +27,7 @@ interface RecipeDao {
         AND (:scope=0 OR :scope=3 OR (:scope=1 AND r.origin!='BUILTIN') OR (:scope=2 AND r.origin='BUILTIN'))
         AND (:mode='trash' OR (:mode='drafts' AND r.isDraft=1) OR (:mode NOT IN ('drafts','trash') AND r.isDraft=0))
         AND (:mode!='favorites' OR r.isFavorite=1)
+        AND (NOT :hidePending OR NOT EXISTS (SELECT 1 FROM editor_drafts d WHERE d.recipeId=r.id))
         AND (:category='' OR r.category=:category)
         AND (r.title LIKE :pattern ESCAPE '\' OR r.subtitle LIKE :pattern ESCAPE '\'
              OR r.author LIKE :pattern ESCAPE '\' OR r.category LIKE :pattern ESCAPE '\'
@@ -36,13 +37,14 @@ interface RecipeDao {
         CASE WHEN :sort='cooked' THEN (SELECT MAX(cookedAt) FROM cook_logs c WHERE c.recipeId=r.id AND c.source='USER') END DESC,
         r.updatedAt DESC,r.id DESC LIMIT :limit OFFSET :offset
     """)
-    fun browse(pattern: String, scope: Int = 1, mode: String = "all", category: String = "", sort: String = "updated", limit: Int = 40, offset: Int = 0): Flow<List<com.ezmenu.app.data.local.relation.RecipeListing>>
+    fun browse(pattern: String, scope: Int = 1, mode: String = "all", category: String = "", sort: String = "updated", limit: Int = 40, offset: Int = 0, hidePending: Boolean = false): Flow<List<com.ezmenu.app.data.local.relation.RecipeListing>>
 
     @Query("SELECT id FROM recipes WHERE sourceKey=:key AND trashedAt IS NULL AND isDraft=0 LIMIT 1")
     fun publishedCopy(key: String): Flow<Long?>
 
     @Query("SELECT * FROM recipes WHERE sourceKey=:key LIMIT 1") suspend fun findSource(key: String): RecipeEntity?
     @Query("UPDATE recipes SET trashedAt=:time WHERE id=:id AND origin!='BUILTIN'") suspend fun trash(id: Long, time: Long?)
+    @Query("SELECT id FROM recipes WHERE id=:id") suspend fun existingRecipeId(id: Long): Long?
     @Query("UPDATE cook_logs SET recipeId=NULL WHERE recipeId=:id") suspend fun detachLogs(id: Long)
     @Query("SELECT r.id AS recipeId,i.name FROM recipes r JOIN ingredients i ON i.recipeId=r.id WHERE r.isDraft=0 AND r.trashedAt IS NULL ORDER BY r.id, i.groupId, i.sortOrder, i.id")
     fun recommendationIngredients(): Flow<List<RecommendationIngredient>>
@@ -55,7 +57,10 @@ interface RecipeDao {
         WHERE trashedAt IS NULL AND origin!='BUILTIN'
         GROUP BY category ORDER BY MIN(createdAt), MIN(id), category
     """)
-    fun categories(): Flow<List<RecipeCategoryCreation>>
+    suspend fun categories(): List<RecipeCategoryCreation>
+
+    @Query("UPDATE recipes SET category=:replacement WHERE category=:name AND origin!='BUILTIN'")
+    suspend fun replaceCategory(name: String, replacement: String)
 
 
     @Transaction
@@ -69,7 +74,31 @@ interface RecipeDao {
             graph.orderedTags.map { TagTriple(it.name,com.ezmenu.app.data.local.entity.TagKind.valueOf(it.kind)) })
     }
     @Transaction
-    suspend fun permanentlyDelete(id: Long) { detachLogs(id); deleteRecipe(id) }
+    suspend fun permanentlyDelete(id: Long) {
+        detachLogs(id)
+        deleteAssociatedDraft(id)
+        deleteRecipe(id)
+    }
+
+    @Query("DELETE FROM editor_drafts WHERE recipeId=:id")
+    suspend fun deleteAssociatedDraft(id: Long)
+
+    @Query("UPDATE recipes SET trashedAt=:now WHERE id=:id AND isDraft=1 AND trashedAt IS NULL AND origin!='BUILTIN'")
+    suspend fun trashDraft(id: Long, now: Long): Int
+
+    @Transaction
+    suspend fun removeDraft(draft: DraftListing) {
+        if (draft.isRecipeDraft) {
+            check(trashDraft(requireNotNull(draft.recipeId), System.currentTimeMillis()) == 1)
+        } else {
+            // A pending edit of a published recipe must never delete the recipe itself.
+            check(draft.listKey.startsWith("edit:"))
+            check(removeEdit(draft.listKey.removePrefix("edit:"), draft.updatedAt) == 1)
+        }
+    }
+
+    @Query("DELETE FROM editor_drafts WHERE key=:key AND updatedAt=:updatedAt")
+    suspend fun removeEdit(key: String, updatedAt: Long): Int
     // ------------------------------------------------------------ 查询
 
     @Transaction
@@ -81,7 +110,7 @@ interface RecipeDao {
     fun observeDrafts(): Flow<List<RecipeWithDetails>>
 
     @Transaction
-    @Query("SELECT * FROM recipes WHERE isFavorite = 1 AND isDraft = 0 AND trashedAt IS NULL ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM recipes WHERE isFavorite = 1 AND isDraft = 0 AND trashedAt IS NULL AND origin!='BUILTIN' ORDER BY updatedAt DESC")
     fun observeFavorites(): Flow<List<RecipeWithDetails>>
 
     @Transaction
@@ -217,6 +246,7 @@ interface RecipeDao {
     ): Long {
         val current = if (recipe.id == 0L) null else
             requireNotNull(getById(recipe.id)) { "菜谱已被删除，请返回后重试" }
+        require(current?.recipe?.trashedAt == null && current?.recipe?.origin != "BUILTIN") { "食谱无法编辑" }
         val merged = current?.recipe?.copy(
             title = recipe.title,
             subtitle = recipe.subtitle,
@@ -264,10 +294,10 @@ interface RecipeDao {
     @Query("SELECT COUNT(*) FROM cook_logs")
     fun observeCookLogCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM recipes WHERE isFavorite = 1 AND isDraft = 0")
+    @Query("SELECT COUNT(*) FROM recipes WHERE isFavorite = 1 AND isDraft = 0 AND trashedAt IS NULL AND origin!='BUILTIN'")
     fun observeFavoriteCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM recipes WHERE category = :category AND isDraft = 0")
+    @Query("SELECT COUNT(*) FROM recipes WHERE category = :category AND isDraft = 0 AND trashedAt IS NULL AND origin!='BUILTIN'")
     fun observeCountByCategory(category: String): Flow<Int>
 
     // ------------------------------------------------------------ 常备食材

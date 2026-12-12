@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.first
 
 @Composable fun RecipeEditorScreen(
     onBack: ()->Unit,onSaved: (SavedRecipeResult)->Unit,onOpenDrafts: ()->Unit,
+    onCategoryChanged: (String, String?) -> Unit,
     modifier: Modifier=Modifier,viewModel: RecipeEditorViewModel=viewModel(factory=RecipeEditorViewModel.Factory),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.first
     var importBusy by remember{mutableStateOf(false)};var imageStep by rememberSaveable{mutableStateOf<Long?>(null)}
     var discard by remember{mutableStateOf(false)};var timerStep by remember{mutableStateOf<Long?>(null)}
     var timerText by remember{mutableStateOf("")};var batchPreview by remember{mutableStateOf<List<EditableIngredient>?>(null)}
+    var removeGroup by rememberSaveable { mutableStateOf<Long?>(null) }
     var chooseCategory by rememberSaveable { mutableStateOf(false) }
     val large=LocalDensity.current.fontScale>1.3f
     var leaving by remember { mutableStateOf(false) }
@@ -94,6 +96,9 @@ import kotlinx.coroutines.flow.first
                 if(large){cover(Modifier.fillMaxWidth().aspectRatio(2f));info()}else Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
                     cover(Modifier.width(96.dp).height(166.dp));Column(Modifier.weight(1f)){info()}
                 }
+                if (state.coverRef != null) TextButton({ viewModel.onCoverChange(null) }, enabled = enabled) {
+                    Text("移除封面")
+                }
                 if(importBusy)LinearProgressIndicator(Modifier.fillMaxWidth())
                 HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.3f))
                 if(large){CategoryField(state.category,Modifier.fillMaxWidth(),enabled){chooseCategory=true};EditorField(state.tagText,viewModel::onTagsChange,Modifier.fillMaxWidth(),label={Text("标签")},enabled=enabled)}
@@ -109,7 +114,14 @@ import kotlinx.coroutines.flow.first
             }}
             item{SectionTitle("食材与用量",action={TextButton(viewModel::onOpenBatchSheet){Text("批量录入")}})}
             state.groups.forEachIndexed{index,group->
-                item(key="group"+group.id){EditorField(group.name,{viewModel.onGroupName(group.id,it)},Modifier.fillMaxWidth(),label={Text("食材分组")})}
+                item(key="group"+group.id) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        EditorField(group.name, { viewModel.onGroupName(group.id, it) }, Modifier.weight(1f),
+                            label = { Text("食材分组") }, enabled = enabled)
+                        if (state.groups.size > 1) StudioAction(MsGlyph.Delete, "删除分组，" + group.name,
+                            { removeGroup = group.id }, enabled = enabled)
+                    }
+                }
                 val rows=state.ingredients.filter{it.groupId==group.id||(it.groupId==0L&&index==0)}
                 items(rows,key={"ingredient"+it.uid}){r->Paper{
                     EditorField(r.name,{v->viewModel.onIngredientChange(r.uid){it.copy(name=v)}},Modifier.fillMaxWidth(),label={Text("食材名称")})
@@ -129,7 +141,12 @@ import kotlinx.coroutines.flow.first
                 EditorField(step.body,{v->viewModel.onStepChange(step.uid){it.copy(body=v)}},Modifier.fillMaxWidth().testTag("step-body"),label={Text("具体做法")},minLines=3)
                 EditorField(step.noteText,{v->viewModel.onStepChange(step.uid){it.copy(noteText=v)}},Modifier.fillMaxWidth(),label={Text("步骤备注")})
                 if(step.imageRef!=null)EzPhoto(step.imageRef,"步骤配图",Modifier.fillMaxWidth().aspectRatio(1.6f))
-                TextButton({pickPhoto(step.uid)},enabled=!importBusy){Text("步骤配图")}
+                Row {
+                    TextButton({ pickPhoto(step.uid) }, enabled = enabled) { Text("步骤配图") }
+                    if (step.imageRef != null) TextButton({
+                        viewModel.onStepChange(step.uid) { it.copy(imageRef = null) }
+                    }, enabled = enabled) { Text("移除配图") }
+                }
                 TextButton({timerStep=step.uid;timerText=step.timerSeconds?.toString().orEmpty()}){Text(step.timerSeconds?.let{"计时 "+it+" 秒"}?:"添加计时")}
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End){
                     StudioAction(MsGlyph.ArrowUpward,"上移",{viewModel.onMoveStep(step.uid,-1)})
@@ -147,7 +164,18 @@ import kotlinx.coroutines.flow.first
             Button(viewModel::onPublish,Modifier.weight(1f),enabled=enabled){AnimatedContent(state.isSaving,label="save-state"){saving->Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){if(saving)CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp,color=MaterialTheme.colorScheme.onPrimary);Text(if(saving)"正在保存…" else if(state.isPublished)"保存修改" else "收录食谱")}}}
         }
     }
-    if (chooseCategory && !state.loading) RecipeCategoryDialog(current = state.category, onSelect = { name ->
+    removeGroup?.let { id ->
+        val destination = state.groups.firstOrNull { it.id != id }?.name.orEmpty().ifBlank { "首个分组" }
+        AlertDialog(onDismissRequest = { removeGroup = null }, title = { Text("删除食材分组？") },
+            text = { Text("组内食材将移到「$destination」，用量和单位都会保留。") },
+            confirmButton = { TextButton({ viewModel.onRemoveGroup(id); removeGroup = null }) { Text("删除分组") } },
+            dismissButton = { TextButton({ removeGroup = null }) { Text("取消") } })
+    }
+    val categories = LocalStudio.current.recipeCategories
+    if (chooseCategory && !state.loading) RecipeCategoryDialog(current = state.category, onManage = { old, replacement ->
+        viewModel.manageCategory(categories, old, replacement)
+        onCategoryChanged(old, replacement)
+    }, onSelect = { name ->
         viewModel.onCategoryChange(name)
         chooseCategory = false
     }, onDismiss = { chooseCategory = false })

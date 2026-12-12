@@ -15,6 +15,7 @@ import com.ezmenu.app.data.local.entity.*
 import com.ezmenu.app.data.repository.RecipeRepository
 import com.ezmenu.app.data.repository.SettingsRepository
 import com.ezmenu.app.data.repository.RecipeCategories
+import com.ezmenu.app.data.repository.pendingDrafts
 import com.ezmenu.app.domain.model.RecipeSnapshot
 import com.ezmenu.app.domain.searchPattern
 import com.ezmenu.app.navigation.Routes
@@ -190,7 +191,7 @@ class RecipeDataRegressionTest {
     @Test fun categoryCreationOrderAndViewsCarryIntoTheNextMonth() = runBlocking {
         val before = settings.exportSettings()
         var month = YearMonth.of(2000, 12)
-        val categories = RecipeCategories(db.recipeDao(), settings) { month }
+        val categories = RecipeCategories(db, settings) { month }
         val suffix = System.nanoTime()
         val first = "早餐$suffix"
         val second = "便当$suffix"
@@ -209,6 +210,97 @@ class RecipeDataRegressionTest {
         } finally {
             settings.importSettings(before)
         }
+    }
+
+    @Test fun categoryChangesAreAtomicAcrossLegacySettingsRecipesDraftsAndTrash(): Unit = runBlocking {
+        val before = settings.exportSettings()
+        try {
+            val old = "旬味暖炖"
+            val renamed = "暖锅%_"
+            settings.importSettings(org.json.JSONObject().put("recipe_categories", "[\"旧分类\"]"))
+            val categories = RecipeCategories(db, settings)
+            val recipes = db.recipeDao()
+            val journal = db.journalDao()
+            val id = createRecipe()
+            val draft = createRecipe(draft = true)
+            val trashed = createRecipe()
+            recipes.trash(trashed, 123)
+            val builtin = recipes.insertRecipe(RecipeEntity(title = "原版", category = old, origin = "BUILTIN"))
+            val sessions = CookingSessionRepository(db, CookingSessionRepository.clock(context))
+            val session = sessions.start(id, 2)
+            val log = sessions.complete(session.id)
+            val keys = listOf("new", "recipe:$draft", "recipe:$trashed")
+            for (key in keys) {
+                val payload = org.json.JSONObject().put("category", old).put("story", old).toString()
+                journal.saveDraft(EditorDraftEntity(key, key.substringAfter(':').toLongOrNull(), payload, "标题", 123))
+            }
+            assertEquals(listOf("旧分类", old), categories.names.first())
+            for (invalid in listOf("  ", " 全部 ", "未分类", "所有分类", "全部食谱", " 旧分类 ", old)) {
+                assertTrue(runCatching { categories.rename(old, invalid) }.isFailure)
+            }
+            categories.recordView(old)
+            val sql = db.openHelper.writableDatabase
+            sql.execSQL("CREATE TRIGGER fail_category BEFORE UPDATE ON editor_drafts BEGIN SELECT RAISE(ABORT, 'failed'); END")
+            assertTrue(runCatching { categories.delete(old) }.isFailure)
+            assertEquals(old, recipes.getById(id)!!.recipe.category)
+            assertEquals(old, categories.rankedNames.first().first())
+            sql.execSQL("DROP TRIGGER fail_category")
+
+            categories.rename(old, " $renamed ")
+            val reopened = RecipeCategories(db, settings)
+            assertEquals(listOf(renamed, "旧分类"), reopened.rankedNames.first())
+            assertEquals(listOf(id), repo.browse(category = renamed).first().map { it.recipe.id })
+            assertEquals(listOf(id), repo.browse(renamed).first().map { it.recipe.id })
+            assertEquals(listOf(draft), repo.browse(mode = "drafts", category = renamed).first().map { it.recipe.id })
+            assertEquals(2, db.pendingDrafts("标题", renamed, 40).first().size)
+            assertTrue(db.pendingDrafts("", old, 40).first().isEmpty())
+            assertEquals(1, repo.observeFavoriteCount().first())
+            assertEquals(1, repo.observeCategoryCount(renamed).first())
+            assertEquals(renamed, recipes.getById(trashed)!!.recipe.category)
+            for (key in keys) assertEquals(renamed, org.json.JSONObject(journal.draft(key)!!.payload).getString("category"))
+            reopened.delete(renamed)
+            recipes.trash(trashed, null)
+            assertEquals(listOf("旧分类"), categories.names.first())
+            for (row in listOf(id, draft, trashed)) {
+                assertEquals(RecipeCategories.UNCATEGORIZED, recipes.getById(row)!!.recipe.category)
+            }
+            for (key in keys) {
+                val saved = journal.draft(key)!!
+                assertEquals(123L, saved.updatedAt)
+                val json = org.json.JSONObject(saved.payload)
+                assertEquals(RecipeCategories.UNCATEGORIZED, json.getString("category"))
+                assertEquals(old, json.getString("story"))
+            }
+            assertEquals(old, recipes.getById(builtin)!!.recipe.category)
+            assertEquals(session.snapshot, journal.entry(log)!!.snapshot)
+            reopened.add(renamed)
+            assertEquals(listOf("旧分类", renamed), reopened.rankedNames.first())
+        } finally { settings.importSettings(before) }
+    }
+
+    @Test fun removingGroupsKeepsIngredientsAndClearingPicturesPersists(): Unit = runBlocking {
+        val id = createRecipe()
+        val vm = editor(id)
+        val state = withTimeout(10000) { vm.uiState.first { !it.loading } }
+        vm.onCoverChange("cover:cover.jpg")
+        vm.onStepChange(state.steps.single().uid) { it.copy(imageRef = "cover:step.jpg") }
+        vm.onPublish()
+        withTimeout(10000) { vm.uiState.first { it.savedAndExit } }
+        val second = editor(id)
+        val loaded = withTimeout(10000) { second.uiState.first { !it.loading } }
+        assertNotNull(loaded.coverRef)
+        assertNotNull(loaded.steps.single().imageRef)
+        second.onCoverChange(null)
+        second.onStepChange(loaded.steps.single().uid) { it.copy(imageRef = null) }
+        second.onRemoveGroup(loaded.groups.first().id)
+        second.onRemoveGroup(loaded.groups.last().id)
+        second.onPublish()
+        withTimeout(10000) { second.uiState.first { it.savedAndExit } }
+        val saved = repo.getForEditing(id)!!
+        assertEquals(listOf("牛肉", "盐"), saved.orderedGroups.single().second.map { it.name })
+        assertEquals(600.0, saved.orderedGroups.single().second.first().baseAmount!!, 0.0)
+        assertNull(saved.recipe.coverImageRef)
+        assertNull(saved.steps.single().imageRef)
     }
 
     @Test fun databaseSearchMatchesAllFieldsAndLiteralWildcardsWithoutDraftsOrDuplicates() = runBlocking {

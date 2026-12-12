@@ -7,6 +7,7 @@ import org.json.JSONArray
 
 class JournalRepository(private val dao: JournalDao) {
     fun timeline(recipeId: Long? = null, limit: Int = 60) = dao.timeline(recipeId, limit)
+    suspend fun delete(id: Long) = dao.deleteEntry(id)
     fun entry(id: Long) = dao.observeEntry(id)
     fun search(query: String, recipeId: Long?, detachedTitle: String?, limit: Int) =
         dao.searchEntries(searchPattern(query), recipeId, detachedTitle, limit)

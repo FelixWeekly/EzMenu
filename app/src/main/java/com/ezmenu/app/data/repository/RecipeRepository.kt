@@ -107,7 +107,7 @@ class RecipeRepository(val dao: RecipeDao, val journalDao: com.ezmenu.app.data.l
 
     suspend fun recordCook(recipeId: Long, servings: Int) = dao.recordCook(recipeId, servings)
 
-    suspend fun delete(recipeId: Long) = dao.deleteRecipe(recipeId)
+    suspend fun delete(recipeId: Long) = dao.permanentlyDelete(recipeId)
 
     /**
      * 保存编辑器产出的完整菜谱图。

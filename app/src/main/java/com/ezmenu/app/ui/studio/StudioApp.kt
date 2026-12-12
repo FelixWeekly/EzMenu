@@ -31,6 +31,7 @@ import com.ezmenu.app.ui.theme.EzMenuTheme
 import com.ezmenu.app.ui.icons.*
 import com.ezmenu.app.ui.screens.editor.RecipeEditorScreen
 import com.ezmenu.app.navigation.Routes
+import com.ezmenu.app.data.local.dao.DraftListing
 
 @Composable fun StudioApp(reminder: com.ezmenu.app.ReminderTarget? = null, consumed: () -> Unit = {}) {
     val context=LocalContext.current
@@ -57,6 +58,9 @@ import com.ezmenu.app.navigation.Routes
     val icons=listOf(MsGlyph.MenuBook,MsGlyph.Explore,MsGlyph.HistoryEdu,MsGlyph.PersonOutline)
     val open: (Long)->Unit = { nav.navigate("recipe/"+it) { launchSingleTop = true } }
     val editor: (Long?)->Unit = { nav.navigate(Routes.editor(it)) }
+    val resumeDraft: (DraftListing?) -> Unit = { draft ->
+        nav.navigate(Routes.editor(draft?.recipeId, draftKey = draft?.listKey?.removePrefix("edit:")))
+    }
     val cook: (Long,Int)->Unit = { id,n -> nav.navigate("cook/"+id+"?servings="+n) { launchSingleTop = true } }
     val selectTab: (String) -> Unit = { tab ->
         if (nav.currentDestination?.route != tab) nav.navigate(tab) {
@@ -65,10 +69,18 @@ import com.ezmenu.app.navigation.Routes
             restoreState = true
         }
     }
+    val libraryCategory = rememberSaveable { mutableStateOf("") }
+    val categoryChanged: (String, String?) -> Unit = { old, replacement ->
+        if (libraryCategory.value == old) libraryCategory.value = replacement.orEmpty()
+    }
+    val openDraftsFromEditor: () -> Unit = {
+        // A suspended editor must not overwrite a draft removed or published from the drafts screen.
+        nav.navigate("drafts") { popUpTo(nav.currentDestination!!.id) { inclusive = true }; launchSingleTop = true }
+    }
     val graph=remember(nav) { nav.createGraph(startDestination="library") {
                 composable("library") {
                     CompositionLocalProvider(LocalCoverVisibility provides this) {
-                        LibraryChapter(open, editor, { category -> nav.navigate(Routes.editor(null, category)) },
+                        LibraryChapter(libraryCategory, open, editor, resumeDraft, { category -> nav.navigate(Routes.editor(null, category)) },
                             { selectTab("discover") }, cook, { nav.navigate("drafts") })
                     }
                 }
@@ -79,7 +91,7 @@ import com.ezmenu.app.navigation.Routes
                 composable("archive") { ArchiveChapter { nav.popBackStack() } }
                 composable("about") { AboutChapter { nav.popBackStack() } }
                 composable("trash") { TrashChapter({nav.popBackStack()},open) }
-                composable("drafts") { DraftsChapter({nav.popBackStack()},editor) }
+                composable("drafts") { DraftsChapter({nav.popBackStack()},resumeDraft) }
                 composable("recipe/{recipeId}",listOf(navArgument("recipeId"){type=NavType.LongType})) { e ->
                     CompositionLocalProvider(LocalCoverVisibility provides this) { RecipeChapter(e.arguments!!.getLong("recipeId"),{nav.popBackStack()},editor,cook,{nav.navigate("entry/"+it)},{ id, n, session -> nav.navigate("share/recipe/$id?servings=$n" + (session?.let { "&session=$it" } ?: "")) },open) }
                 }
@@ -91,8 +103,10 @@ import com.ezmenu.app.navigation.Routes
                 }
                 composable(Routes.EDITOR_NEW_PATTERN, listOf(navArgument(Routes.ARG_CATEGORY) {
                     type = NavType.StringType; nullable = true; defaultValue = null
-                })) { RecipeEditorScreen({nav.popBackStack()},{result -> nav.finishStudioEditor(result) },{nav.navigate("drafts")}) }
-                composable(Routes.EDITOR_PATTERN,listOf(navArgument("recipeId"){type=NavType.LongType})) { RecipeEditorScreen({nav.popBackStack()},{result -> nav.finishStudioEditor(result) },{nav.navigate("drafts")}) }
+                }, navArgument(Routes.ARG_DRAFT_KEY) {
+                    type = NavType.StringType; nullable = true; defaultValue = null
+                })) { RecipeEditorScreen({nav.popBackStack()},{result -> nav.finishStudioEditor(result) },openDraftsFromEditor, categoryChanged) }
+                composable(Routes.EDITOR_PATTERN,listOf(navArgument("recipeId"){type=NavType.LongType})) { RecipeEditorScreen({nav.popBackStack()},{result -> nav.finishStudioEditor(result) },openDraftsFromEditor, categoryChanged) }
                 composable("reminder/{sessionId}", listOf(navArgument("sessionId"){type=NavType.StringType})) { entry ->
                     CookingChapter(0, 0, { nav.popBackStack() }, { id ->
                         nav.navigate("entry/" + id) { popUpTo(entry.destination.id) { inclusive = true } }

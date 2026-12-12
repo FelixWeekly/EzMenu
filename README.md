@@ -16,11 +16,11 @@
   </picture>
 </p>
 
-[![Version](https://img.shields.io/badge/version-1.3-98502F?style=flat-square)](https://github.com/FelixWeekly/EzMenu/releases/tag/v1.3)
+[![Version](https://img.shields.io/badge/version-1.3.1-98502F?style=flat-square)](https://github.com/FelixWeekly/EzMenu/releases/tag/v1.3.1)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-687A58?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack_Compose-7B6254?style=flat-square&logo=kotlin&logoColor=white)
 
-[下载安装](https://github.com/FelixWeekly/EzMenu/releases/tag/v1.3) · [功能](#能做些什么) · [界面](#从记录到下一餐) · [构建](#在本地运行) · [验收记录](VERIFICATION.md)
+[下载安装](https://github.com/FelixWeekly/EzMenu/releases/tag/v1.3.1) · [功能](#能做些什么) · [界面](#从记录到下一餐) · [构建](#在本地运行) · [验收记录](VERIFICATION.md)
 
 </div>
 
@@ -72,16 +72,28 @@
 
 ## 下载安装
 
-当前版本为 **1.3 · versionCode 5**，支持 **Android 8.0 及以上**。
+当前版本为 **1.3.1 · versionCode 6**，支持 **Android 8.0 及以上**。
 
 | 文件 | 用途 |
 | --- | --- |
-| [EzMenu-1.3-preview.apk](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3/EzMenu-1.3-preview.apk) | 可直接安装的 Debug 签名预览版。与仓库此前预览版沿用同一签名，可覆盖更新。 |
-| [EzMenu-1.3-unsigned.apk](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3/EzMenu-1.3-unsigned.apk) | 启用 R8 的 Release 产物，需要所有者使用发布密钥签名后安装分发。 |
-| [SHA256SUMS.txt](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3/SHA256SUMS.txt) | 两个 APK 的 SHA-256 校验值。 |
-| [构建清单](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3/manifest.json) · [验收摘要](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3/verification.json) | 包内版本、签名、对应源码及本轮验证结果。 |
+| [EzMenu-1.3.1-preview.apk](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3.1/EzMenu-1.3.1-preview.apk) | 可直接安装的 Debug 签名预览版。与仓库此前预览版沿用同一签名，可覆盖更新。 |
+| [EzMenu-1.3.1-unsigned.apk](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3.1/EzMenu-1.3.1-unsigned.apk) | 启用 R8 的 Release 产物，需要所有者使用发布密钥签名后安装分发。 |
+| [SHA256SUMS.txt](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3.1/SHA256SUMS.txt) | 两个 APK 的 SHA-256 校验值。 |
+| [构建清单](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3.1/manifest.json) · [验收摘要](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3.1/verification.json) | 包内版本、签名、对应源码及本轮验证结果。 |
 
-本版可在首页「所有分类」和食谱编辑页新增、选择分类。首页快捷分类按当月查看次数排序。食谱封面和配图可全屏查看，制作步骤可选填。更早安装包可在 [Releases](https://github.com/FelixWeekly/EzMenu/releases) 中找到。
+本版可从 1.3 预览版覆盖升级。更早安装包可在 [Releases](https://github.com/FelixWeekly/EzMenu/releases) 中找到。
+
+### 1.3.1 整理功能
+
+在首页「所有分类」和食谱编辑页新增、选择分类。首页快捷分类按当月查看次数排序。食谱封面和配图可全屏查看，制作步骤可选填。更早安装包可在 [Releases](https://github.com/FelixWeekly/EzMenu/releases) 中找到。
+
+### 当前源码中的整理功能
+
+在首页「所有分类」或编辑页「分类」里，点分类名右边的铅笔改名，点垃圾桶并确认即可删除分类。删除后，关联的食谱和草稿都保留，可从「所有分类 → 未分类」找到。回收站里的食谱恢复后也归入「未分类」。改名会保留分类的查看次数。已经保存的料理手记仍显示当时的配方。
+
+每次新建都可以独立编写。首页「草稿」支持按最新的自动保存内容筛选，草稿箱可继续编写或删除。删除已发布食谱的编辑草稿只会放弃本次修改，单独暂存的草稿可从回收站恢复。
+
+在「灵感」中可以修改手头的食材。编辑食谱时可以移除封面、步骤配图和多余分组，组内食材会移到保留的分组。删除料理手记需要确认，原食谱会保留，下厨次数随之更新。
 
 ## 数据与隐私
 
@@ -129,7 +141,7 @@ python tools/restart_probe.py --adb E:/sdk_AS/platform-tools/adb.exe --serial em
 
 ## 验证与工程
 
-1.3 的分类排序、编辑、备份和覆盖升级记录见 [1.3 验收摘要](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3/verification.json)。
+1.3.1 的分类管理、草稿、手记和构建验证结果见 [1.3.1 验收摘要](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3.1/verification.json)。
 
 | 检查 | 1.2 验收结果 |
 | --- | --- |

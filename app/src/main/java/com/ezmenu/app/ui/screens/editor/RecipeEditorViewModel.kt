@@ -114,7 +114,7 @@ data class EditorUiState(
  */
 class RecipeEditorViewModel(
     private val repository: RecipeRepository,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val settings: SettingsRepository,
 ) : ViewModel() {
 
@@ -124,7 +124,9 @@ class RecipeEditorViewModel(
     private val _uiState = MutableStateFlow(EditorUiState())
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
-    private val draftKey = editingId?.let { "recipe:"+it } ?: "new"
+    // New screens receive distinct keys. Keep "new" for pre-existing drafts and saved navigation state.
+    private val draftKey = editingId?.let { "recipe:$it" }
+        ?: savedStateHandle.get<String>(Routes.ARG_DRAFT_KEY) ?: "new"
     private val draftLock = Mutex()
     private var originalPayload = ""
     private var savedPayload: String? = null
@@ -153,6 +155,7 @@ class RecipeEditorViewModel(
                 if (_uiState.value.loadError != null) return@launch
                 originalPayload = EditorDraftCodec.encode(_uiState.value)
                 repository.journalDao?.draft(draftKey)?.let { draft ->
+                    require(draft.recipeId == editingId)
                     _uiState.value = EditorDraftCodec.decode(draft.payload,_uiState.value)
                     savedPayload = EditorDraftCodec.encode(_uiState.value)
                     uidCounter = maxOf(uidCounter,(_uiState.value.ingredients.map{it.uid}+_uiState.value.steps.map{it.uid}+_uiState.value.groups.map{kotlin.math.abs(it.id)}).maxOrNull()?:0)
@@ -180,7 +183,7 @@ class RecipeEditorViewModel(
         _uiState.update {
             it.copy(
                 recipeId = id,
-                groups = graph.groups.ifEmpty { listOf(IngredientGroupEntity(id=-1,recipeId=0,name="备料清单")) },
+                groups = graph.orderedGroups.map { it.first }.ifEmpty { listOf(IngredientGroupEntity(id=-1,recipeId=0,name="备料清单")) },
                 category = recipe.category,
                 tagText = graph.orderedTags.joinToString("，") { it.name },
                 title = recipe.title,
@@ -252,10 +255,32 @@ class RecipeEditorViewModel(
     fun onApplyParsed(rows: List<EditableIngredient>) = _uiState.update { state ->
         state.copy(ingredients=state.ingredients.filter{it.name.isNotBlank()}+rows.map{it.copy(uid=nextUid())},batchSheetVisible=false,batchText="")
     }
+    // Keep pending autosaves, the clean baseline and the active form on the same category.
+    suspend fun manageCategory(categories: RecipeCategories, old: String, replacement: String?) = draftLock.withLock {
+        val target = replacement ?: RecipeCategories.UNCATEGORIZED
+        val baseline = RecipeCategories.updatePayload(originalPayload, old, target)
+        val saved = savedPayload?.let { RecipeCategories.updatePayload(it, old, target) }
+        withContext(kotlinx.coroutines.NonCancellable) {
+            if (replacement == null) categories.delete(old) else categories.rename(old, replacement)
+            originalPayload = baseline
+            savedPayload = saved
+            if (savedStateHandle.get<String>(Routes.ARG_CATEGORY) == old) savedStateHandle[Routes.ARG_CATEGORY] = target
+            _uiState.update { if (it.category == old) it.copy(category = target) else it }
+        }
+    }
+
     fun onCategoryChange(value: String)=_uiState.update{it.copy(category=value)}
     fun onTagsChange(value: String) = _uiState.update { it.copy(tagText = value) }
     fun onAddGroup(name: String)=_uiState.update{it.copy(groups=it.groups+IngredientGroupEntity(id=-nextUid()-100,recipeId=0,name=name.ifBlank{"食材分组"},sortOrder=it.groups.size))}
     fun onGroupName(id: Long,name: String)=_uiState.update{it.copy(groups=it.groups.map{g->if(g.id==id)g.copy(name=name)else g})}
+    fun onRemoveGroup(id: Long) = _uiState.update { state ->
+        if (state.groups.size <= 1 || state.groups.none { it.id == id }) return@update state
+        val groups = state.groups.filterNot { it.id == id }.mapIndexed { index, g -> g.copy(sortOrder = index) }
+        state.copy(groups = groups, ingredients = state.ingredients.map {
+            if (it.groupId == id || it.groupId == 0L) it.copy(groupId = groups.first().id) else it
+        })
+    }
+
     fun onAddIngredientToGroup(id: Long)=_uiState.update{it.copy(ingredients=it.ingredients+EditableIngredient(nextUid(),groupId=id))}
     fun onSetStepTimer(uid: Long,seconds: Int?)=onStepChange(uid){it.copy(timerSeconds=seconds?.coerceIn(1,86400))}
     // ------------------------------------------------------------ 基础字段

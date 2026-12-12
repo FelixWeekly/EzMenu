@@ -25,6 +25,7 @@ import com.ezmenu.app.data.repository.PantrySelection
 import com.ezmenu.app.domain.IngredientRecommendations
 import com.ezmenu.app.ui.components.EzPhoto
 import com.ezmenu.app.ui.icons.*
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -34,8 +35,15 @@ internal fun PantryControls(
     onInput: (String) -> Unit,
     onAdd: (List<String>) -> Unit,
     onRemove: (String) -> Unit,
+    onRename: suspend (String, String) -> Unit,
     onStaples: (Boolean) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var original by rememberSaveable { mutableStateOf<String?>(null) }
+    var replacement by rememberSaveable { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val names = remember(input) { IngredientRecommendations.parseInput(input) }
     fun submit() {
@@ -45,7 +53,11 @@ internal fun PantryControls(
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionTitle("手头的食材")
+        SectionTitle("手头的食材", action = {
+            if (pantry.names.isNotEmpty()) TextButton({ editing = !editing }) {
+                Text(if (editing) "完成" else "修改食材")
+            }
+        })
         OutlinedTextField(
             input, onInput, Modifier.fillMaxWidth().testTag("pantry-input"),
             placeholder = { Text("添加食材，如番茄、鸡蛋", style = MaterialTheme.typography.bodyMedium) },
@@ -59,9 +71,15 @@ internal fun PantryControls(
         )
         if (pantry.names.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             pantry.names.forEach { name ->
-                InputChip(true, { onRemove(name) }, label = { Text(name) },
-                    modifier = Modifier.semantics { contentDescription = "移除食材，$name" },
-                    trailingIcon = { MsIcon(MsGlyph.Close, size = 14.dp) })
+                InputChip(true, {
+                    if (editing) {
+                        original = name
+                        replacement = name
+                        failed = false
+                    } else onRemove(name)
+                }, label = { Text(name) },
+                    modifier = Modifier.semantics { contentDescription = if (editing) "修改食材，$name" else "移除食材，$name" },
+                    trailingIcon = { MsIcon(if (editing) MsGlyph.ChevronRight else MsGlyph.Close, size = 14.dp) })
             }
         }
         Row(Modifier.fillMaxWidth().toggleable(pantry.includeStaples, role = Role.Switch, onValueChange = onStaples)
@@ -70,6 +88,40 @@ internal fun PantryControls(
             Text("家中有盐、油、水", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
             Switch(pantry.includeStaples, onCheckedChange = null)
         }
+    }
+    original?.let { old ->
+        val name = replacement.trim()
+        val single = IngredientRecommendations.parseInput(name) == listOf(name)
+        val duplicate = single && IngredientRecommendations.distinctNames((pantry.names - old) + name).size < pantry.names.size
+        AlertDialog(
+            onDismissRequest = { if (!saving) original = null },
+            title = { Text("修改食材") },
+            text = {
+                OutlinedTextField(replacement, { replacement = it; failed = false }, singleLine = true,
+                    enabled = !saving, label = { Text("食材名称") }, isError = duplicate || failed || !single,
+                    supportingText = { Text(when {
+                        failed -> "修改失败，请重试"
+                        !single -> "请输入一种食材"
+                        duplicate -> "清单中已有这种食材"
+                        else -> ""
+                    }) })
+            },
+            confirmButton = { TextButton({
+                if (!saving) {
+                    saving = true
+                    scope.launch {
+                        try {
+                            onRename(old, name)
+                            original = null
+                            editing = false
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { failed = true }
+                        finally { saving = false }
+                    }
+                }
+            }, enabled = !saving && single && !duplicate && name != old) { Text("保存") } },
+            dismissButton = { TextButton({ original = null }, enabled = !saving) { Text("取消") } },
+        )
     }
 }
 

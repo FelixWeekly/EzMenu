@@ -17,38 +17,54 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ezmenu.app.domain.*
+import com.ezmenu.app.data.local.dao.DraftListing
+import com.ezmenu.app.data.repository.RecipeCategories
 import com.ezmenu.app.data.repository.browsePages
+import com.ezmenu.app.data.repository.pendingDrafts
 import com.ezmenu.app.domain.model.RecipeSnapshot
 import com.ezmenu.app.ui.components.EzPhoto
 import com.ezmenu.app.ui.icons.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
-import java.io.IOException
 
-@Composable fun LibraryChapter(onOpen: (Long)->Unit,onEdit: (Long?)->Unit,onNew: (String?)->Unit,onDiscover: ()->Unit,onCook: (Long,Int)->Unit,onDrafts: () -> Unit) {
+@Composable fun LibraryChapter(selection: MutableState<String>, onOpen: (Long)->Unit,onEdit: (Long?)->Unit, resumeDraft: (DraftListing) -> Unit, onNew: (String?)->Unit,onDiscover: ()->Unit,onCook: (Long,Int)->Unit,onDrafts: () -> Unit) {
     val s=LocalStudio.current
     val wide=androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width / androidx.compose.ui.platform.LocalDensity.current.density >= 840f
     var query by rememberSaveable{mutableStateOf("")};var mode by rememberSaveable{mutableStateOf("all")}
-    var category by rememberSaveable{mutableStateOf("")};var sort by rememberSaveable{mutableStateOf("updated")};var limit by rememberSaveable{mutableIntStateOf(40)}
+    var category by selection
+    var sort by rememberSaveable{mutableStateOf("updated")};var limit by rememberSaveable{mutableIntStateOf(40)}
     val rows = key(query.trim(), mode, category, sort) {
         remember { s.database.browsePages(snapshotFlow { limit }.flowOn(Dispatchers.Main.immediate), query, 1, mode, category, sort) }.collectAsStateWithLifecycle(null).value
     }
-    val categories by s.recipeCategories.rankedNames.collectAsStateWithLifecycle(emptyList())
+    val pending: List<DraftListing>? = if (mode != "drafts") emptyList() else key(query.trim(), category) {
+        remember(limit) { s.database.pendingDrafts(query, category, limit + 1) }.collectAsStateWithLifecycle(null).value
+    }
+    val ranked by s.recipeCategories.rankedNames.collectAsStateWithLifecycle(null)
+    val categories = if (category == RecipeCategories.UNCATEGORIZED) listOf(category) + ranked.orEmpty() else ranked.orEmpty()
     var showCategories by rememberSaveable { mutableStateOf(false) }
     val categoryScroll = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val feedback = LocalStudioFeedback.current
-    LaunchedEffect(categories, category) {
+    LaunchedEffect(ranked, category, showCategories) {
+        // A newly created or renamed selection can arrive before the ranked flow refreshes.
+        val selected = category
+        if (!showCategories && ranked != null && selected.isNotBlank() && selected !in categories &&
+            selected !in s.recipeCategories.names.first() && category == selected) {
+            category = ""
+            limit = 40
+        }
         if (categories.isNotEmpty()) categoryScroll.scrollToItem(categories.indexOf(category).coerceAtLeast(0))
     }
     fun selectCategory(name: String) {
-        val opening = name.isNotBlank() && category != name
+        val opening = RecipeCategories.isCategoryName(name) && category != name
         category = name
         limit = 40
         if (opening) scope.launch {
             try { s.recipeCategories.recordView(name) }
-            catch (_: IOException) { feedback("分类查看次数暂未保存") }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { feedback("分类查看次数暂未保存") }
         }
     }
     fun newRecipe() = onNew(category.takeIf { it.isNotBlank() })
@@ -115,21 +131,30 @@ import java.io.IOException
                             LazyRow(Modifier.weight(1f), state = categoryScroll,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(categories, key = { it }) { name ->
-                                    ChoicePill(name, category == name) { selectCategory(name) }
+                                    val label = if (name == RecipeCategories.UNCATEGORIZED) RecipeCategories.UNCATEGORIZED_LABEL else name
+                                    ChoicePill(label, category == name) { selectCategory(name) }
                                 }
                             }
                         }
                     }
                     drafts.firstOrNull()?.let { draft ->
                         if (mode == "drafts") TextButton(onDrafts) { Text("打开草稿箱") }
-                        else TextButton({ onEdit(draft.recipeId) }, contentPadding = PaddingValues(0.dp)) {
+                        else TextButton({ resumeDraft(draft) }, contentPadding = PaddingValues(0.dp)) {
                             MsIcon(MsGlyph.HistoryEdu); Spacer(Modifier.width(8.dp)); Text("继续编写 · " + draft.title.ifBlank { "未命名食谱" })
                         }
                     }
                 }
             }
-            if (rows == null) item(span={GridItemSpan(maxLineSpan)}) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            else if (visible.isEmpty() && !(mode == "drafts" && query.isBlank() && category.isBlank() && drafts.isNotEmpty())) item(key="library-empty", span={GridItemSpan(maxLineSpan)}) {
+            items(pending.orEmpty().take(limit), key = { it.listKey }, span = { GridItemSpan(maxLineSpan) }) { draft ->
+                Surface({ resumeDraft(draft) }, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Text(draft.title.ifBlank { "未命名食谱" }, style = MaterialTheme.typography.titleMedium)
+                        Text("自动保存 · " + dateLabel(draft.updatedAt, "M月d日 HH:mm"), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+            if (rows == null || pending == null) item(span={GridItemSpan(maxLineSpan)}) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            else if (visible.isEmpty() && pending.isEmpty()) item(key="library-empty", span={GridItemSpan(maxLineSpan)}) {
                 val filtered = query.isNotBlank() || category.isNotBlank()
                 val emptyCategory = category.isNotBlank() && query.isBlank() && mode == "all"
                 val title = when {
@@ -163,12 +188,19 @@ import java.io.IOException
                 }
             }
             items(visible,key={it.recipe.id}){r->RecipeTile(r,Modifier.animateItem(fadeInSpec=tween(180),placementSpec=tween(280),fadeOutSpec=tween(100)),onClick={if(r.recipe.isDraft)onEdit(r.recipe.id)else onOpen(r.recipe.id)})}
-            if(rows.orEmpty().size>limit)item(key="library-more",span={GridItemSpan(maxLineSpan)}){TextButton({limit+=40}){Text("加载更多")}}
+            if(rows.orEmpty().size>limit || pending.orEmpty().size>limit)item(key="library-more",span={GridItemSpan(maxLineSpan)}){TextButton({limit+=40}){Text("加载更多")}}
         }
     }
     if (showCategories) RecipeCategoryDialog(
         current = category,
         library = true,
+        onManage = { old, replacement ->
+            if (replacement == null) s.recipeCategories.delete(old) else s.recipeCategories.rename(old, replacement)
+            if (category == old) {
+                category = replacement.orEmpty()
+                limit = 40
+            }
+        },
         onSelect = { name ->
             showCategories = false
             selectCategory(name)
@@ -198,6 +230,14 @@ import java.io.IOException
     var query by rememberSaveable { mutableStateOf("") }
     var input by rememberSaveable { mutableStateOf("") }
     val pantry by s.settingsRepository.pantrySelection.collectAsStateWithLifecycle(null, context = Dispatchers.Main.immediate)
+    val feedback = LocalStudioFeedback.current
+    fun updatePantry(action: suspend () -> Unit) {
+        scope.launch {
+            try { action() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { feedback("食材清单更新失败，请重试") }
+        }
+    }
     val searching = query.isNotBlank()
     val rows = key(query.trim()) { remember { s.recipeRepository.browse(query,2,limit=200) }.collectAsStateWithLifecycle(null).value }
     val selection = pantry ?: return
@@ -218,11 +258,15 @@ import java.io.IOException
             PantryControls(
                 selection, input, onInput = { input = it },
                 onAdd = { names ->
-                    input = ""
-                    scope.launch { s.settingsRepository.addLeftovers(names) }
+                    val submitted = input
+                    updatePantry {
+                        s.settingsRepository.addLeftovers(names)
+                        if (input == submitted) input = ""
+                    }
                 },
-                onRemove = { scope.launch { s.settingsRepository.removeLeftover(it) } },
-                onStaples = { scope.launch { s.settingsRepository.setIncludeStaples(it) } },
+                onRemove = { updatePantry { s.settingsRepository.removeLeftover(it) } },
+                onRename = s.settingsRepository::renameLeftover,
+                onStaples = { updatePantry { s.settingsRepository.setIncludeStaples(it) } },
             )
         }
         if (!searching && selection.names.isNotEmpty()) {
@@ -276,17 +320,22 @@ import java.io.IOException
     }
 }
 
-@Composable fun DraftsChapter(onBack: () -> Unit, onEdit: (Long?) -> Unit) {
-    val dao = LocalStudio.current.database.journalDao()
+@Composable fun DraftsChapter(onBack: () -> Unit, resumeDraft: (DraftListing?) -> Unit) {
+    val db = LocalStudio.current.database
+    val dao = db.journalDao()
+    val feedback = LocalStudioFeedback.current
+    val scope = rememberCoroutineScope()
+    var removing by remember { mutableStateOf<DraftListing?>(null) }
+    var busy by remember { mutableStateOf(false) }
     var limit by rememberSaveable { mutableIntStateOf(40) }
     val drafts by remember(limit) { dao.draftListings(limit + 1) }.collectAsStateWithLifecycle(null)
     Column {
         StudioTopBar("草稿箱", onBack)
         LazyColumn(contentPadding = PaddingValues(StudioMargin), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (drafts == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            else if (drafts.orEmpty().isEmpty()) item { EmptyChapter("暂无草稿", action = "新建食谱", onAction = { onEdit(null) }) }
+            else if (drafts.orEmpty().isEmpty()) item { EmptyChapter("暂无草稿", action = "新建食谱", onAction = { resumeDraft(null) }) }
             items(drafts.orEmpty().take(limit), key = { it.listKey }) { draft ->
-                Surface({ onEdit(draft.recipeId) }, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+                Surface({ resumeDraft(draft) }, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
                     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -294,11 +343,39 @@ import java.io.IOException
                             Text(dateLabel(draft.updatedAt, "M月d日 HH:mm"), style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        StudioAction(MsGlyph.Delete, "删除草稿，" + draft.title.ifBlank { "未命名食谱" },
+                            { removing = draft }, enabled = !busy)
                         MsIcon(MsGlyph.ArrowForward, contentDescription = "继续编写")
                     }
                 }
             }
             if (drafts.orEmpty().size > limit) item { TextButton({ limit += 40 }) { Text("更多草稿") } }
         }
+    }
+    removing?.let { draft ->
+        AlertDialog(
+            onDismissRequest = { if (!busy) removing = null },
+            title = { Text(if (draft.isRecipeDraft) "草稿移入回收站？" else "删除编辑草稿？") },
+            text = { Text(when {
+                draft.isRecipeDraft -> "可在回收站恢复这份草稿及其编辑内容。"
+                draft.recipeId != null -> "只丢弃未保存的修改，原食谱会保留。此操作无法撤销。"
+                else -> "这份自动保存的草稿将被永久删除。"
+            }) },
+            confirmButton = { TextButton({
+                if (!busy) {
+                    busy = true
+                    scope.launch {
+                        try {
+                            db.recipeDao().removeDraft(draft)
+                            feedback(if (draft.isRecipeDraft) "草稿已移入回收站" else "编辑草稿已删除")
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { feedback("草稿删除失败，请重试") }
+                        finally { removing = null; busy = false }
+                    }
+                }
+            }, enabled = !busy) { Text(if (draft.isRecipeDraft) "移入回收站" else "删除草稿",
+                color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton({ removing = null }, enabled = !busy) { Text("取消") } },
+        )
     }
 }

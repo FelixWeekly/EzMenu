@@ -133,6 +133,8 @@ import kotlinx.coroutines.flow.map
 
 @Composable fun JournalEntryChapter(id: Long, onBack: () -> Unit, onShare: (Long) -> Unit, onRecipe: (Long) -> Unit) {
     val repository = LocalStudio.current.journalRepository
+    // Keep the delete callback alive until navigation completes, even if Room emits null first.
+    val scope = rememberCoroutineScope { kotlinx.coroutines.Dispatchers.Main.immediate }
     val result by remember(id) { repository.entry(id).map { Result.success(it) } }.collectAsStateWithLifecycle(null)
     val log = result?.getOrNull()
     if (log == null) {
@@ -146,7 +148,6 @@ import kotlinx.coroutines.flow.map
     key(log.id) {
         val feedback = LocalStudioFeedback.current
         val context = LocalContext.current
-        val scope = rememberCoroutineScope { kotlinx.coroutines.Dispatchers.Main.immediate }
         val storedPhotos = remember(log.photosJson) { JournalRepository.photos(log.photosJson) }
         val snapshot = remember(log.snapshot) { JournalRepository.snapshot(log.snapshot) }
         var note by rememberSaveable { mutableStateOf(log.note) }
@@ -154,6 +155,7 @@ import kotlinx.coroutines.flow.map
         var photos by rememberSaveable { mutableStateOf(storedPhotos) }
         var saving by remember { mutableStateOf(false) }
         var importing by remember { mutableStateOf(false) }
+        var confirmDelete by rememberSaveable { mutableStateOf(false) }
         var confirmBack by rememberSaveable { mutableStateOf(false) }
         var message by rememberSaveable { mutableStateOf<String?>(null) }
         val busy = saving || importing
@@ -197,6 +199,7 @@ import kotlinx.coroutines.flow.map
         }
         Column {
             StudioTopBar("料理手记", ::back, actions = {
+                StudioAction(MsGlyph.Delete, "删除手记", { confirmDelete = true }, enabled = !busy)
                 StudioAction(MsGlyph.Share, "分享", { save { onShare(id) } }, enabled = !busy && snapshot != null)
             })
             message?.let { Text(it, Modifier.padding(horizontal = StudioMargin), color = MaterialTheme.colorScheme.error) }
@@ -222,6 +225,26 @@ import kotlinx.coroutines.flow.map
                 if (snapshot == null) item { EmptyChapter("旧版未保存当时配方") } else item { SnapshotContent(snapshot) }
             }
         }
+        if (confirmDelete) AlertDialog(
+            onDismissRequest = { if (!busy) confirmDelete = false },
+            title = { Text("删除这篇手记？") },
+            text = { Text("本次下厨记录、心得和当时的配方将永久删除，原食谱会保留。") },
+            confirmButton = { TextButton({
+                if (!saving && !importing) {
+                    saving = true
+                    scope.launch {
+                        try {
+                            repository.delete(id)
+                            feedback("手记已删除")
+                            onBack()
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { message = "删除失败，请重试。" }
+                        finally { confirmDelete = false; saving = false }
+                    }
+                }
+            }, enabled = !busy) { Text("确认删除", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton({ confirmDelete = false }, enabled = !busy) { Text("取消") } },
+        )
         if (confirmBack) AlertDialog(onDismissRequest = { confirmBack = false },
             title = { Text("保存手记的修改？") },
             confirmButton = { Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -49,6 +49,12 @@ class ArchiveRepository(private val context: Context, private val db: EzMenuData
             val preferences = settings.exportSettings()
             db.withTransaction {
                 val sql = db.openHelper.writableDatabase
+                db.journalDao().meta(CategoryState.KEY)?.let { encoded ->
+                    val categories = JSONObject(encoded)
+                    for (key in listOf(CategoryState.NAMES, CategoryState.TIMES, CategoryState.VIEWS)) {
+                        preferences.put(key, categories.getString(key))
+                    }
+                }
                 data.bufferedWriter().use { writer ->
                     writer.write("{\"tables\":")
                     writeArchiveTables(sql, writer, archiveTables, media)

@@ -19,6 +19,17 @@ class MonthlyCategoryViewsTest {
         assertEquals(listOf("早餐", "简餐", "家常菜"), tied.ordered(names, december))
     }
 
+    @Test fun renamingKeepsRankAndDeletingResetsItEvenIfRecreated() {
+        val view = MonthlyCategoryViews().record(names.last(), names, december)
+        val renamed = view.replace(names.last(), "新名字")
+        val updated = names.dropLast(1) + "新名字"
+        assertEquals(updated, renamed.startingOrder)
+        assertEquals("新名字", renamed.ordered(updated, january).first())
+        val deleted = renamed.replace("新名字", null)
+        assertEquals(emptyMap<String, Long>(), deleted.counts)
+        assertEquals(updated, deleted.ordered(updated, december))
+    }
+
     @Test fun newMonthKeepsLastOrderForTiesAndStartsItsOwnCounts() {
         val previous = MonthlyCategoryViews().record("简餐", names, december).record("简餐", names, december)
         val changedNames = listOf("早餐", "简餐", "便当")

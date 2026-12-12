@@ -23,7 +23,8 @@ object Routes {
     const val DETAIL_PATTERN = "recipe/{recipeId}"
     const val EDITOR_NEW = "recipe/new"
     const val ARG_CATEGORY = "category"
-    const val EDITOR_NEW_PATTERN = "$EDITOR_NEW?$ARG_CATEGORY={$ARG_CATEGORY}"
+    const val ARG_DRAFT_KEY = "draftKey"
+    const val EDITOR_NEW_PATTERN = "$EDITOR_NEW?$ARG_CATEGORY={$ARG_CATEGORY}&$ARG_DRAFT_KEY={$ARG_DRAFT_KEY}"
     const val EDITOR_PATTERN = "recipe/{recipeId}/edit"
     const val COOKING_PATTERN = "recipe/{recipeId}/cook"
 
@@ -33,10 +34,11 @@ object Routes {
 
     fun detail(recipeId: Long) = "recipe/$recipeId"
 
-    fun editor(recipeId: Long?, category: String? = null): String = when {
-        recipeId != null -> "recipe/$recipeId/edit"
-        category.isNullOrBlank() -> EDITOR_NEW
-        else -> "$EDITOR_NEW?$ARG_CATEGORY=${android.net.Uri.encode(category)}"
+    fun editor(recipeId: Long?, category: String? = null, draftKey: String? = null): String {
+        if (recipeId != null) return "recipe/$recipeId/edit"
+        val key = draftKey ?: "new:" + java.util.UUID.randomUUID()
+        return "$EDITOR_NEW?$ARG_DRAFT_KEY=" + android.net.Uri.encode(key) +
+            if (category.isNullOrBlank()) "" else "&$ARG_CATEGORY=" + android.net.Uri.encode(category)
     }
 
     /** @param startStep 从第几步开始引导（0 基），详情页点某个步骤的计时器时用得上 */

@@ -224,15 +224,54 @@ import java.io.File
 }
 
 @Composable fun TrashChapter(onBack: ()->Unit,onOpen: (Long)->Unit) {
-    val s=LocalStudio.current;val scope=rememberCoroutineScope { kotlinx.coroutines.Dispatchers.Main.immediate };var removing by remember{mutableStateOf<Long?>(null)}
+    val s = LocalStudio.current
+    val scope = rememberCoroutineScope()
+    val feedback = LocalStudioFeedback.current
+    var removing by rememberSaveable { mutableStateOf<Long?>(null) }
+    var busy by remember { mutableStateOf(false) }
     var limit by rememberSaveable { mutableIntStateOf(40) }
     val rows by remember { s.database.browsePages(snapshotFlow { limit }.flowOn(Dispatchers.Main.immediate), scope = 3, mode = "trash") }.collectAsStateWithLifecycle(null)
-    Column{StudioTopBar("回收站",onBack);LazyColumn(contentPadding=PaddingValues(StudioMargin),verticalArrangement=Arrangement.spacedBy(18.dp)){
-        if(rows == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) } else if(rows.orEmpty().isEmpty())item{EmptyChapter("回收站为空")}
-        items(rows.orEmpty().take(limit),key={it.recipe.id}){r->Paper{Text(r.recipe.title,style=MaterialTheme.typography.headlineSmall);Row{TextButton({scope.launch{s.database.recipeDao().trash(r.recipe.id,null)}}){Text("恢复食谱")};TextButton({removing=r.recipe.id}){Text("永久删除",color=MaterialTheme.colorScheme.error)}}}}
-        if (rows.orEmpty().size > limit) item { TextButton({ limit += 40 }) { Text("加载更多") } }
-    }}
-    removing?.let{id->AlertDialog(onDismissRequest={removing=null},title={Text("永久删除食谱？")},text={Text("这个操作无法撤销。已经保存的料理手记和当时配方仍会保留。")},confirmButton={TextButton({scope.launch{s.database.recipeDao().permanentlyDelete(id);s.database.journalDao().deleteRecipeDraft(id);removing=null}}){Text("永久删除")}},dismissButton={TextButton({removing=null}){Text("取消")}})}
+    fun change(id: Long, permanent: Boolean) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                if (permanent) s.recipeRepository.delete(id) else s.database.recipeDao().trash(id, null)
+                feedback(if (permanent) "已永久删除" else "已恢复")
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { feedback("操作失败，请重试") }
+            finally { removing = null; busy = false }
+        }
+    }
+    Column {
+        StudioTopBar("回收站", onBack)
+        LazyColumn(contentPadding = PaddingValues(StudioMargin), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            if (rows == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            else if (rows.orEmpty().isEmpty()) item { EmptyChapter("回收站为空") }
+            items(rows.orEmpty().take(limit), key = { it.recipe.id }) { row ->
+                val recipe = row.recipe
+                Paper {
+                    Text(recipe.title, style = MaterialTheme.typography.headlineSmall)
+                    Row {
+                        TextButton({ change(recipe.id, false) }, enabled = !busy) {
+                            Text(if (recipe.isDraft) "恢复草稿" else "恢复食谱")
+                        }
+                        TextButton({ removing = recipe.id }, enabled = !busy) {
+                            Text("永久删除", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+            if (rows.orEmpty().size > limit) item { TextButton({ limit += 40 }) { Text("加载更多") } }
+        }
+    }
+    removing?.let { id ->
+        AlertDialog(onDismissRequest = { if (!busy) removing = null },
+            title = { Text(if (rows.orEmpty().any { it.recipe.id == id && it.recipe.isDraft }) "永久删除草稿？" else "永久删除食谱？") },
+            text = { Text("这个操作无法撤销。已经保存的料理手记和当时配方仍会保留。") },
+            confirmButton = { TextButton({ change(id, true) }, enabled = !busy) { Text("永久删除") } },
+            dismissButton = { TextButton({ removing = null }, enabled = !busy) { Text("取消") } })
+    }
 }
 @Composable fun AboutChapter(onBack: ()->Unit) {
     Column{StudioTopBar("关于旬食",onBack);LazyColumn(contentPadding=PaddingValues(StudioMargin),verticalArrangement=Arrangement.spacedBy(20.dp)){

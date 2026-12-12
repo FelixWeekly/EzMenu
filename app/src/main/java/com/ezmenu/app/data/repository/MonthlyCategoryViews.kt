@@ -16,6 +16,20 @@ internal data class MonthlyCategoryViews(
         }
     }
 
+    fun replace(name: String, replacement: String?): MonthlyCategoryViews {
+        val updated = counts.toMutableMap()
+        val count = updated.remove(name)
+        if (replacement != null) {
+            updated.remove(replacement)
+            if (count != null) updated[replacement] = count
+        }
+        return copy(
+            startingOrder = startingOrder.filterNot { it == replacement }
+                .mapNotNull { if (it == name) replacement else it },
+            counts = updated,
+        )
+    }
+
     fun record(name: String, names: List<String>, currentMonth: YearMonth): MonthlyCategoryViews {
         val current = if (month == currentMonth) this
             else MonthlyCategoryViews(month = currentMonth, startingOrder = ordered(names, currentMonth))

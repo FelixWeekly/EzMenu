@@ -163,10 +163,11 @@ class CookingSessionRepository(
             require(s.status=="ACTIVE") { "请先恢复烹饪" }
             val snap=RecipeSnapshot.decode(s.snapshot)
             val r=snap.graph.recipe
-            val logId=dao.insertEntry(CookLogEntity(recipeId=r.id,cookedAt=clock.wallMillis(),servings=s.servings,
+            val recipeId = db.recipeDao().existingRecipeId(r.id)
+            val logId=dao.insertEntry(CookLogEntity(recipeId=recipeId,cookedAt=clock.wallMillis(),servings=s.servings,
                 sessionId=id,snapshot=s.snapshot,recipeTitle=r.title,coverRef=r.coverImageRef))
             check(logId>0)
-            db.recipeDao().incrementCookCount(r.id)
+            if (recipeId != null) db.recipeDao().incrementCookCount(recipeId)
             dao.setStatus(id,"COMPLETED");dao.pauseTimers(id)
             logId
         }

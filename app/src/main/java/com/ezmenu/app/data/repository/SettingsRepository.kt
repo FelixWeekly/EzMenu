@@ -13,9 +13,6 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
-import com.ezmenu.app.data.local.dao.RecipeCategoryCreation
-import java.time.YearMonth
-import org.json.JSONArray
 import org.json.JSONObject
 
 data class PantrySelection(val names: List<String>, val includeStaples: Boolean)
@@ -41,9 +38,9 @@ class SettingsRepository(private val context: Context) {
         val DEFAULT_SERVINGS = intPreferencesKey("default_servings")
         val MEASUREMENT_SYSTEM = stringPreferencesKey("measurement_system")
         val PAPER_TONE = stringPreferencesKey("paper_tone")
-        val RECIPE_CATEGORIES = stringPreferencesKey("recipe_categories")
-        val RECIPE_CATEGORY_CREATED_AT = stringPreferencesKey("recipe_category_created_at")
-        val RECIPE_CATEGORY_VIEWS = stringPreferencesKey("recipe_category_views")
+        val RECIPE_CATEGORIES = stringPreferencesKey(CategoryState.NAMES)
+        val RECIPE_CATEGORY_CREATED_AT = stringPreferencesKey(CategoryState.TIMES)
+        val RECIPE_CATEGORY_VIEWS = stringPreferencesKey(CategoryState.VIEWS)
     }
 
     val theme = context.dataStore.data.map { it[Keys.THEME] ?: "system" }
@@ -58,6 +55,18 @@ class SettingsRepository(private val context: Context) {
     suspend fun addLeftovers(items: List<String>) = context.dataStore.edit { prefs ->
         prefs[Keys.LEFTOVERS] = org.json.JSONArray(IngredientRecommendations.distinctNames(names(prefs) + items)).toString()
     }
+    suspend fun renameLeftover(old: String, input: String) {
+        val name = input.trim()
+        require(IngredientRecommendations.parseInput(name) == listOf(name))
+        context.dataStore.edit { prefs ->
+            val current = names(prefs)
+            require(old in current)
+            val updated = IngredientRecommendations.distinctNames(current.map { if (it == old) name else it })
+            require(updated.size == current.size)
+            prefs[Keys.LEFTOVERS] = org.json.JSONArray(updated).toString()
+        }
+    }
+
     suspend fun removeLeftover(item: String) = context.dataStore.edit { prefs ->
         prefs[Keys.LEFTOVERS] = org.json.JSONArray(names(prefs) - item).toString()
     }
@@ -68,55 +77,11 @@ class SettingsRepository(private val context: Context) {
     val leftovers = pantrySelection.map { it.names }.distinctUntilChanged()
     suspend fun setLeftovers(value: List<String>) = context.dataStore.edit { it[Keys.LEFTOVERS] = org.json.JSONArray(value).toString() }
 
-    private fun categoryNames(value: String?): List<String> {
-        val names = runCatching { JSONArray(value ?: "[]") }.getOrNull() ?: return emptyList()
-        return List(names.length()) { names.optString(it) }
-    }
-
-    private fun categoryCreationTimes(prefs: Preferences): JSONObject =
-        runCatching { JSONObject(prefs[Keys.RECIPE_CATEGORY_CREATED_AT] ?: "{}") }.getOrDefault(JSONObject())
-
-    internal val recipeCategoryCreations = context.dataStore.data.map { prefs ->
-        val times = categoryCreationTimes(prefs)
-        categoryNames(prefs[Keys.RECIPE_CATEGORIES]).map { name ->
-            // Older backups only have the saved list. Keep its order for those names.
-            RecipeCategoryCreation(name, times.optLong(name, Long.MIN_VALUE))
-        }
+    internal val legacyCategories = context.dataStore.data.map { prefs ->
+        CategoryState.decode(JSONObject().put(CategoryState.NAMES, prefs[Keys.RECIPE_CATEGORIES])
+            .put(CategoryState.TIMES, prefs[Keys.RECIPE_CATEGORY_CREATED_AT])
+            .put(CategoryState.VIEWS, prefs[Keys.RECIPE_CATEGORY_VIEWS]))
     }.distinctUntilChanged()
-
-    internal suspend fun saveRecipeCategory(name: String, createdAt: Long): String {
-        val prefs = context.dataStore.edit { current ->
-            val names = categoryNames(current[Keys.RECIPE_CATEGORIES])
-            if (names.none { it.trim() == name.trim() }) {
-                current[Keys.RECIPE_CATEGORIES] = JSONArray(names + name).toString()
-                current[Keys.RECIPE_CATEGORY_CREATED_AT] = categoryCreationTimes(current).put(name, createdAt).toString()
-            }
-        }
-        return categoryNames(prefs[Keys.RECIPE_CATEGORIES]).first { it.trim() == name.trim() }
-    }
-
-    private fun categoryViews(prefs: Preferences): MonthlyCategoryViews {
-        val value = runCatching { JSONObject(prefs[Keys.RECIPE_CATEGORY_VIEWS].orEmpty()) }
-            .getOrNull() ?: return MonthlyCategoryViews()
-        val month = runCatching { YearMonth.parse(value.getString("month")) }.getOrNull()
-            ?: return MonthlyCategoryViews()
-        val counts = value.optJSONObject("counts") ?: JSONObject()
-        return MonthlyCategoryViews(month, categoryNames(value.optJSONArray("order")?.toString()),
-            counts.keys().asSequence().associateWith { counts.optLong(it).coerceAtLeast(0L) })
-    }
-
-    internal val recipeCategoryViews = context.dataStore.data.map(::categoryViews).distinctUntilChanged()
-
-    internal suspend fun recordRecipeCategoryView(name: String, names: List<String>, month: YearMonth) {
-        context.dataStore.edit { prefs ->
-            val updated = categoryViews(prefs).record(name, names, month)
-            prefs[Keys.RECIPE_CATEGORY_VIEWS] = JSONObject()
-                .put("month", month.toString())
-                .put("order", JSONArray(updated.startingOrder))
-                .put("counts", JSONObject(updated.counts))
-                .toString()
-        }
-    }
 
     suspend fun exportSettings(): org.json.JSONObject {
         val p = context.dataStore.data.first()

@@ -37,6 +37,9 @@ class RecipeUiRegressionTest {
         settings = app.services.settingsRepository
         preferred = settings.defaultServings.first()
         settings.setDefaultServings(4)
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithTag("library-grid").fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @After fun cleanUp(): Unit = runBlocking {
@@ -49,7 +52,8 @@ class RecipeUiRegressionTest {
                 app.services.database.journalDao().deleteRecipeDraft(row.id)
                 repo.delete(row.id)
             }
-        app.services.database.journalDao().draft("new")?.takeIf{it.title.startsWith(prefix)}?.let{app.services.database.journalDao().deleteDraft("new")}
+        val journal = app.services.database.journalDao()
+        journal.drafts().first().filter { it.title.startsWith(prefix) }.forEach { journal.deleteDraft(it.key) }
         settings.setDefaultServings(preferred)
     }
 
@@ -96,6 +100,7 @@ class RecipeUiRegressionTest {
             compose.onNodeWithText(action).performClick()
         }
         try {
+            awaitText("所有分类")
             compose.onNodeWithText("新增分类").assertDoesNotExist()
             compose.onNodeWithText("所有分类").performClick()
             compose.onNodeWithText("新增分类").performClick()
@@ -132,8 +137,145 @@ class RecipeUiRegressionTest {
             awaitText("暂无烹饪步骤")
             assertEquals(editorCategory, runBlocking { repo.observeLibrary().first().single { it.title == prefix }.category })
         } finally {
-            runBlocking { settings.importSettings(before) }
+            runBlocking {
+                val categories = app.services.recipeCategories
+                for (name in listOf(homeCategory, editorCategory)) {
+                    if (name in categories.names.first()) categories.delete(name)
+                }
+                settings.importSettings(before)
+            }
         }
+    }
+
+    @Test fun manageCategoryFromBothScreensKeepsFilterAndEditorInSync() {
+        val categories = app.services.recipeCategories
+        val old = "旧" + System.nanoTime()
+        val renamed = "新" + System.nanoTime()
+        val other = "另" + System.nanoTime()
+        val id = seed()
+        val dao = app.services.database.recipeDao()
+        fun action(label: String) {
+            val matcher = hasContentDescription(label)
+            compose.onNodeWithTag("category-list").performScrollToNode(matcher)
+            compose.onNode(matcher).performClick()
+        }
+        try {
+            runBlocking {
+                categories.add(old)
+                categories.add(other)
+                dao.updateRecipe(dao.getById(id)!!.recipe.copy(category = old))
+            }
+            awaitText(prefix)
+            compose.onNodeWithText("所有分类").performClick()
+            compose.onNodeWithTag("category-list").performScrollToNode(hasText(old))
+            compose.onNode(hasText(old) and hasAnyAncestor(isDialog())).performClick()
+            awaitText(prefix)
+            compose.onNodeWithText("所有分类").performClick()
+            action("重命名分类，$old")
+            compose.onNodeWithTag("category-name").performTextReplacement(other)
+            compose.onNodeWithText("保存").assertIsNotEnabled()
+            compose.onNodeWithTag("category-name").performTextReplacement(" $renamed ")
+            Espresso.closeSoftKeyboard()
+            compose.onNodeWithText("保存").performClick()
+            awaitText("关闭")
+            action("删除分类，$renamed")
+            compose.onNodeWithText("取消").performClick()
+            compose.onNodeWithText("关闭").performClick()
+            awaitText(renamed)
+            compose.onNode(hasText(renamed) and isSelected()).assertExists()
+            assertEquals(renamed, runBlocking { dao.getById(id)!!.recipe.category })
+            compose.onNodeWithTag("library-grid").performScrollToNode(hasText(prefix))
+            compose.onNodeWithText(prefix).performClick()
+            awaitRecipeContent()
+            compose.onNodeWithContentDescription("编辑").performClick()
+            val list = compose.onNodeWithTag("editor-list")
+            list.performScrollToNode(hasTestTag("recipe-category"))
+            compose.onNodeWithTag("recipe-category").assertTextContains(renamed).performClick()
+            action("删除分类，$renamed")
+            compose.onNodeWithText("删除分类").performClick()
+            awaitText("选择分类")
+            compose.onNodeWithText("取消").performClick()
+            compose.onNodeWithTag("recipe-category").assertTextContains("未分类")
+            compose.onNodeWithText("保存修改").performClick()
+            awaitRecipeContent()
+            Espresso.pressBack()
+            awaitText("所有分类")
+            compose.onNodeWithText("所有分类").assertIsSelected()
+            assertEquals("全部", runBlocking { dao.getById(id)!!.recipe.category })
+            assertFalse(renamed in runBlocking { categories.names.first() })
+        } finally {
+            runBlocking {
+                for (name in listOf(old, renamed, other)) {
+                    if (name in categories.names.first()) categories.delete(name)
+                }
+            }
+        }
+    }
+
+    @Test fun separateNewRecipesCanBeFilteredResumedAndDeletedIndependently() {
+        val first = prefix + "甲"
+        val second = prefix + "乙"
+        val journal = app.services.database.journalDao()
+        val grid = compose.onNodeWithTag("library-grid")
+        for (title in listOf(first, second)) {
+            grid.performScrollToNode(hasContentDescription("新建食谱"))
+            compose.onNodeWithContentDescription("新建食谱").performClick()
+            val editor = compose.onNodeWithTag("editor-list")
+            editor.performScrollToNode(hasTestTag("recipe-title"))
+            compose.onNodeWithTag("recipe-title").assertTextContains("").performTextReplacement(title)
+            Espresso.closeSoftKeyboard()
+            Espresso.pressBack()
+            awaitText("继续编写 · $title")
+        }
+        assertEquals(2, runBlocking { journal.drafts().first().count { it.title.startsWith(prefix) } })
+        compose.onNodeWithText("草稿").performClick()
+        awaitText(first)
+        compose.onNodeWithText("所有分类").performClick()
+        compose.onNodeWithText("未分类").performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement(first)
+        Espresso.closeSoftKeyboard()
+        val firstRow = hasText(first) and !hasSetTextAction()
+        compose.waitUntil(10_000) { compose.onAllNodes(firstRow).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(second).assertDoesNotExist()
+        grid.performScrollToNode(firstRow)
+        compose.onNode(firstRow).performClick()
+        compose.onNodeWithTag("editor-list").performScrollToNode(hasTestTag("recipe-title"))
+        compose.onNodeWithTag("recipe-title").assertTextContains(first)
+        compose.onNodeWithText("草稿箱").performClick()
+        awaitText(second)
+        compose.onNodeWithContentDescription("删除草稿，$first").performClick()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithContentDescription("删除草稿，$first").performClick()
+        compose.onNodeWithText("删除草稿").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(first).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText(second).performClick()
+        compose.onNodeWithTag("editor-list").performScrollToNode(hasTestTag("recipe-title"))
+        compose.onNodeWithTag("recipe-title").assertTextContains(second)
+        compose.onNodeWithText("收录食谱").performClick()
+        awaitRecipeContent()
+        assertTrue(runBlocking { journal.drafts().first().none { it.title.startsWith(prefix) } })
+        assertEquals(second, runBlocking { repo.search(prefix).first().single().title })
+    }
+
+    @Test fun journalDeleteRequiresConfirmationAndKeepsTheSourceRecipe() {
+        val id = seed()
+        val sessions = app.services.cookingSessions
+        val entry = runBlocking { sessions.complete(sessions.start(id, 2).id) }
+        compose.onNodeWithTag("nav-journal").performClick()
+        awaitText(prefix)
+        compose.onNodeWithTag("journal-card-$entry").performClick()
+        awaitText("料理手记")
+        compose.onNodeWithContentDescription("删除手记").performClick()
+        compose.onNodeWithText("取消").performClick()
+        compose.onNodeWithContentDescription("删除手记").performClick()
+        compose.onNodeWithText("确认删除").performClick()
+        try {
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("journal-list").fetchSemanticsNodes().isNotEmpty() }
+        } catch (timeout: ComposeTimeoutException) {
+            throw AssertionError(compose.onRoot().printToString(), timeout)
+        }
+        assertNull(runBlocking { app.services.database.journalDao().entry(entry) })
+        assertEquals(0, runBlocking { repo.getForEditing(id)!!.recipe.cookCount })
     }
 
     @Test fun recipeCoverOpensFullScreenAndCanBeClosedByButtonOrBack() {
@@ -218,13 +360,16 @@ class RecipeUiRegressionTest {
     @Test fun searchesIngredientFromBothTabsAndRecomputesLeftoverSuggestions() {
         seed();seed(origin="BUILTIN")
         val keyword="回归食材"+prefix
+        awaitText("搜索菜名、食材或标签")
         compose.onNodeWithText("搜索菜名、食材或标签").performTextInput(keyword)
         Espresso.closeSoftKeyboard();awaitText(prefix)
         compose.onNodeWithTag("nav-discover").performClick()
+        awaitText("搜索灵感食谱")
         compose.onNodeWithText("搜索灵感食谱").performTextInput(keyword)
         Espresso.closeSoftKeyboard();awaitText(prefix+"内置")
         compose.onNodeWithTag("pantry-input").assertDoesNotExist()
         compose.onNodeWithContentDescription("清除搜索").performClick()
+        awaitText("添加食材，如番茄、鸡蛋")
         compose.onNodeWithText("添加食材，如番茄、鸡蛋").performTextInput("鸡蛋")
         Espresso.closeSoftKeyboard();compose.onNodeWithContentDescription("添加食材").performClick()
         awaitText("鸡蛋");compose.onNodeWithText("鸡蛋").performClick()
@@ -299,6 +444,7 @@ class RecipeUiRegressionTest {
         compose.onNodeWithText("从灵感收录").performClick()
         compose.waitUntil(10000) { compose.onAllNodesWithTag("inspiration-grid").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("nav-library").performClick()
+        awaitText("写第一道食谱")
         compose.onNodeWithText("写第一道食谱").performClick()
         compose.waitUntil(10000) { compose.onAllNodesWithTag("editor-list").fetchSemanticsNodes().isNotEmpty() }
         Espresso.pressBack()
@@ -411,7 +557,8 @@ class RecipeUiRegressionTest {
         }
         try {
             compose.onNodeWithTag("nav-discover").performClick()
-            val search = compose.onAllNodes(hasSetTextAction()).onFirst()
+            awaitText("搜索灵感食谱")
+            val search = compose.onNodeWithText("搜索灵感食谱")
             search.performTextReplacement(prefix)
             Espresso.closeSoftKeyboard()
             awaitText(prefix + "内置")
@@ -478,7 +625,8 @@ class RecipeUiRegressionTest {
 
     @Test fun legacyRecipeWithoutStepsHasDisabledCookingAction() {
         seed(empty = true)
-        compose.onAllNodes(hasSetTextAction()).onFirst().performTextReplacement(prefix)
+        awaitText("搜索菜名、食材或标签")
+        compose.onNodeWithText("搜索菜名、食材或标签").performTextReplacement(prefix)
         Espresso.closeSoftKeyboard()
         val result = hasText(prefix) and !hasSetTextAction()
         compose.waitUntil(15_000) { compose.onAllNodes(result).fetchSemanticsNodes().isNotEmpty() }

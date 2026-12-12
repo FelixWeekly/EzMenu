@@ -55,6 +55,56 @@ class StudioDataRegressionTest {
         assertEquals(1,db.recipeDao().getById(id)!!.recipe.cookCount)
     }
 
+    @Test fun removeDraftDistinguishesSavedDraftFromUnsavedEdits(): Unit = runBlocking {
+        val journal = db.journalDao()
+        val recipes = db.recipeDao()
+        val published = recipe()
+        val draft = recipes.insertRecipe(RecipeEntity(title = "暂存草稿", isDraft = true))
+        val automatic = EditorDraftEntity("new", null, "{}", "新草稿", 1L)
+        journal.saveDraft(automatic)
+        journal.saveDraft(automatic.copy(key = "recipe:$published", recipeId = published))
+        journal.saveDraft(automatic.copy(key = "recipe:$draft", recipeId = draft))
+        val listings = journal.draftListings(40).first()
+        assertEquals(3, listings.size)
+        listings.forEach { recipes.removeDraft(it) }
+        assertTrue(journal.draftListings(40).first().isEmpty())
+        assertNull(journal.draft("new"))
+        assertNull(journal.draft("recipe:$published"))
+        assertNull(recipes.getById(published)!!.recipe.trashedAt)
+        assertNotNull(recipes.getById(draft)!!.recipe.trashedAt)
+        recipes.trash(draft, null)
+        assertEquals("新草稿", journal.draftListings(40).first().single().title)
+        recipes.permanentlyDelete(draft)
+        assertNull(journal.draft("recipe:$draft"))
+        assertTrue(journal.draftListings(40).first().isEmpty())
+    }
+
+    @Test fun deletingJournalEntryUpdatesCountsAndLatestWithoutRemovingRecipe(): Unit = runBlocking {
+        val id = recipe()
+        val sessions = CookingSessionRepository(db, Clock())
+        val journal = JournalRepository(db.journalDao())
+        val first = sessions.complete(sessions.start(id, 2).id)
+        val lastSession = sessions.start(id, 3)
+        val last = sessions.complete(lastSession.id)
+        journal.saveReflection(last, "第二餐", "加盐", emptyList())
+        assertEquals(last, journal.latest(id).first()!!.id)
+        journal.delete(last)
+        assertNull(db.journalDao().session(lastSession.id))
+        assertTrue(db.journalDao().timers(lastSession.id).isEmpty())
+        assertTrue(runCatching { journal.delete(last) }.isFailure)
+        assertEquals(1, db.recipeDao().getById(id)!!.recipe.cookCount)
+        assertEquals(1, db.journalDao().personalCount().first())
+        assertEquals(first, journal.latest(id).first()!!.id)
+        assertTrue(journal.search("第二餐", null, null, 10).first().isEmpty())
+        val active = sessions.start(id, 4)
+        db.recipeDao().permanentlyDelete(id)
+        val detached = sessions.complete(active.id)
+        assertNull(db.journalDao().entry(detached)!!.recipeId)
+        journal.delete(first)
+        journal.delete(detached)
+        assertTrue(journal.timeline().first().isEmpty())
+    }
+
     @Test fun journalSearchIncludesHistoryAndSearchesBeforePaging(): Unit = runBlocking {
         val id = recipe()
         val repository = JournalRepository(db.journalDao())
@@ -206,6 +256,9 @@ class StudioDataRegressionTest {
             val names = settings.pantrySelection.first().names
             assertTrue("鸡蛋" in names && "豆腐" in names && "西红柿" !in names)
             settings.setIncludeStaples(true)
+            settings.renameLeftover(names.first(), "  测试冬瓜  ")
+            assertEquals("测试冬瓜", settings.pantrySelection.first().names.first())
+            assertTrue(runCatching { settings.renameLeftover("测试冬瓜", "番茄、盐") }.isFailure)
             val expected = settings.pantrySelection.first()
             val archive = ArchiveRepository(isolated, db, settings)
             val file = archive.export(File(temp, "pantry.ezmenu"))
