@@ -1,5 +1,16 @@
 # 旬食 · EzMenu 验证记录
 
+## 2026-12-12 · 1.3.2 新增分类匹配
+
+1.3.2 使用 versionCode 7，沿用原有的分类目录、数据库和备份格式。[随包验收摘要](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3.2/verification.json) 记录构建、设备回归及从 1.3.1 覆盖升级的结果。
+
+| 场景 | 验证方式 | 预期结果 |
+| --- | --- | --- |
+| 匹配与排序 | `CategoryMatcherTest` 比较格式、别称、包含、单字改动、相邻换位和共同词组 | 「减脂餐」能提示「轻卡减脂」，「早餐」不会提示「晚餐」。同规则先看字数差，再按创建顺序，最多提示 3 个。 |
+| 新增和沿用 | `RecipeUiRegressionTest` 从首页新建相似分类，再输入同名或相似名称 | 相似分类可以分别保留。沿用直接选中原分类。同名时不显示创建按钮。 |
+| 替换 | 在首页取消替换，在编辑页确认替换 | 取消保留输入。确认前原食谱不变，确认后仅目标分类改名，编辑表单和关联食谱同步更新。 |
+| 升级 | 在 1.3.1 运行 `RecipeRestartRegressionTest` 的准备阶段，覆盖安装 1.3.2 后再运行验证阶段 | 保留食谱、封面、编辑草稿、偏好、食材、下厨会话和计时数据。 |
+
 ## 2026-12-12 · 1.3.1 增删改查回归
 
 1.3.1 使用 versionCode 6。安装包及覆盖升级验证见 [1.3.1 验收摘要](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3.1/verification.json)。

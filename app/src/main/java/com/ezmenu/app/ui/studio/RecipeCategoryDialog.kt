@@ -1,10 +1,11 @@
 package com.ezmenu.app.ui.studio
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -12,12 +13,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import com.ezmenu.app.R
 import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ezmenu.app.R
 import com.ezmenu.app.data.repository.RecipeCategories
+import com.ezmenu.app.domain.CategoryMatcher
 import com.ezmenu.app.ui.icons.MsGlyph
 import com.ezmenu.app.ui.icons.MsIcon
 import kotlinx.coroutines.CancellationException
@@ -38,40 +41,55 @@ fun RecipeCategoryDialog(
     val scope = rememberCoroutineScope()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
+    var replacing by rememberSaveable { mutableStateOf<String?>(null) }
     var input by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val name = input.trim()
-    val existing = categories.orEmpty().firstOrNull { it.trim() == name }
+    val existing = remember(categories, name) { categories.orEmpty().firstOrNull { it.trim() == name } }
     val creating = editing == ""
     val invalid = name.isNotEmpty() && !RecipeCategories.isAvailableName(name)
     val duplicate = !creating && existing != null && existing != editing
+    val canSave = categories != null && !saving && name.isNotEmpty() && !invalid && !duplicate && name != editing?.trim()
+    val staleReplacement = replacing != null && categories != null && (replacing !in categories.orEmpty() || existing != null)
+    val matcher = remember(creating, categories) {
+        if (creating) CategoryMatcher(categories.orEmpty().filter(RecipeCategories::isAvailableName)) else null
+    }
+    val suggestions = remember(matcher, name) {
+        if (invalid) emptyList() else matcher?.suggestions(name).orEmpty()
+    }
     fun reset() {
         editing = null
         deleting = null
+        replacing = null
         input = ""
         failed = false
     }
     fun dismiss() {
         if (saving) return
-        if (editing != null || deleting != null) reset() else onDismiss()
+        when {
+            replacing != null -> { replacing = null; failed = false }
+            editing != null || deleting != null -> reset()
+            else -> onDismiss()
+        }
     }
     fun save() {
         if (saving) return
-        val old = deleting ?: editing ?: return
+        val old = deleting ?: replacing ?: editing ?: return
         val replacement = if (deleting != null) null else name
         saving = true
         failed = false
         scope.launch {
             try {
                 if (old.isEmpty()) {
-                    val saved = repository.add(name)
-                    if (existing == null) onCreate(saved) else onSelect(saved)
+                    if (existing != null) onSelect(existing) else onCreate(repository.add(name))
                 } else {
                     onManage(old, replacement)
-                    query = ""
-                    reset()
+                    if (creating) onSelect(name) else {
+                        query = ""
+                        reset()
+                    }
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { failed = true }
@@ -82,6 +100,7 @@ fun RecipeCategoryDialog(
         onDismissRequest = ::dismiss,
         title = { Text(when {
             deleting != null -> "删除分类？"
+            replacing != null -> "替换分类？"
             creating -> "新增分类"
             editing != null -> "重命名分类"
             library -> "所有分类"
@@ -91,7 +110,12 @@ fun RecipeCategoryDialog(
             if (deleting != null) Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("删除「$deleting」后，关联的食谱和草稿将转为未分类，回收站中的食谱也会更新。食谱和手记都会保留。")
                 if (failed) Text("分类删除失败，请重试", color = MaterialTheme.colorScheme.error)
-            } else if (editing != null) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            } else if (replacing != null) Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("将「$replacing」改为「$name」。")
+                Text("关联的食谱、草稿和回收站中的食谱会同步更新。手记保留原分类。")
+                if (staleReplacement) Text("分类已变更，请返回重新选择", color = MaterialTheme.colorScheme.error)
+                else if (failed) Text("分类替换失败，请重试", color = MaterialTheme.colorScheme.error)
+            } else if (editing != null) Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = input, onValueChange = { input = it; failed = false },
                     modifier = Modifier.fillMaxWidth().testTag("category-name"),
@@ -105,16 +129,19 @@ fun RecipeCategoryDialog(
                         else -> null
                     },
                 )
-                if (creating) Column(Modifier.heightIn(max = 180.dp)) {
+                if (suggestions.isNotEmpty()) {
+                    Text("相似分类 · 不选则新建", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    suggestions.forEach { category ->
+                        CategorySuggestion(category, enabled = !saving, onReuse = { onSelect(category) },
+                            onReplace = { replacing = category; failed = false })
+                    }
+                } else if (creating && existing == null) {
                     Text("常用分类", style = MaterialTheme.typography.labelLarge)
-                    LazyColumn {
-                        items(RecipeCategories.presets.chunked(2)) { pair ->
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                pair.forEach { preset ->
-                                    FilterChip(name == preset, { input = preset; failed = false },
-                                        label = { Text(preset) }, enabled = !saving)
-                                }
-                            }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        RecipeCategories.presets.forEach { preset ->
+                            FilterChip(name == preset, { input = preset; failed = false },
+                                label = { Text(preset) }, enabled = !saving)
                         }
                     }
                 }
@@ -161,10 +188,13 @@ fun RecipeCategoryDialog(
                 deleting != null -> TextButton(::save, enabled = !saving) {
                     Text("删除分类", color = MaterialTheme.colorScheme.error)
                 }
-                editing != null -> TextButton(::save, enabled = categories != null && !saving &&
-                    name.isNotEmpty() && !invalid && !duplicate && name != editing?.trim()) {
-                    Text(if (!creating) "保存" else if (existing == null) "创建" else "使用已有分类")
+                replacing != null -> TextButton(::save, enabled = canSave && !staleReplacement) {
+                    Text("确认替换")
                 }
+                creating -> Button(::save, enabled = canSave) {
+                    Text(if (existing == null) "创建" else "沿用")
+                }
+                editing != null -> TextButton(::save, enabled = canSave) { Text("保存") }
                 else -> TextButton(onClick = { editing = "" }) {
                     MsIcon(MsGlyph.Add, size = 18.dp)
                     Spacer(Modifier.width(4.dp))
@@ -173,9 +203,31 @@ fun RecipeCategoryDialog(
             }
         },
         dismissButton = { TextButton(onClick = ::dismiss, enabled = !saving) {
-            Text(if (library && editing == null && deleting == null) "关闭" else "取消")
+            Text(when {
+                replacing != null -> "返回"
+                library && editing == null && deleting == null -> "关闭"
+                else -> "取消"
+            })
         } },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CategorySuggestion(category: String, enabled: Boolean, onReuse: () -> Unit, onReplace: () -> Unit) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically) {
+        Text(category, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface)
+        Row {
+            TextButton(onReuse, Modifier.semantics { contentDescription = "沿用分类，$category" }, enabled) {
+                Text("沿用")
+            }
+            TextButton(onReplace, Modifier.semantics { contentDescription = "替换分类，$category" }, enabled) {
+                Text("替换")
+            }
+        }
+    }
 }
 
 @Composable

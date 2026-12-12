@@ -147,6 +147,71 @@ class RecipeUiRegressionTest {
         }
     }
 
+    @Test fun similarCategoriesAllowIndependentCreationReuseAndConfirmedReplacement() {
+        val categories = app.services.recipeCategories
+        val dao = app.services.database.recipeDao()
+        val id = seed()
+        val old = "早餐" + prefix.takeLast(6)
+        val fresh = old + "粥"
+        val renamed = old.replace("早餐", "早饭")
+        fun enterName(name: String) {
+            compose.onNodeWithText("新增分类").performClick()
+            compose.onNodeWithTag("category-name").performTextReplacement(name)
+            Espresso.closeSoftKeyboard()
+        }
+        try {
+            runBlocking {
+                categories.add(old)
+                dao.updateRecipe(dao.getById(id)!!.recipe.copy(category = old))
+            }
+            awaitText(prefix)
+            compose.onNodeWithText("所有分类").performClick()
+            enterName(fresh)
+            awaitText("相似分类 · 不选则新建")
+            compose.onNodeWithContentDescription("替换分类，$old").performClick()
+            compose.onNodeWithText("返回").performClick()
+            compose.onNodeWithTag("category-name").assertTextContains(fresh)
+            compose.onNodeWithText("创建").performClick()
+            awaitText("这个分类还没有食谱")
+            assertTrue(runBlocking { categories.names.first() }.containsAll(listOf(old, fresh)))
+
+            compose.onNodeWithText("所有分类").performClick()
+            enterName(" $old ")
+            awaitText("已有同名分类")
+            compose.onNodeWithText("创建").assertDoesNotExist()
+            compose.onNodeWithTag("category-name").performTextReplacement(renamed)
+            Espresso.closeSoftKeyboard()
+            compose.onNodeWithContentDescription("沿用分类，$old").performClick()
+            awaitText(prefix)
+            compose.onNode(hasText(old) and isSelected()).assertExists()
+            assertFalse(renamed in runBlocking { categories.names.first() })
+
+            compose.onNodeWithText(prefix).performClick()
+            awaitRecipeContent()
+            compose.onNodeWithContentDescription("编辑").performClick()
+            compose.onNodeWithTag("editor-list").performScrollToNode(hasTestTag("recipe-category"))
+            compose.onNodeWithTag("recipe-category").performClick()
+            enterName(renamed)
+            awaitText("相似分类 · 不选则新建")
+            compose.onNodeWithContentDescription("替换分类，$old").performClick()
+            compose.onNodeWithText("将「$old」改为「$renamed」。").assertExists()
+            assertEquals(old, runBlocking { dao.getById(id)!!.recipe.category })
+            compose.onNodeWithText("确认替换").performClick()
+            awaitText(renamed)
+            compose.onNodeWithTag("recipe-category").assertTextContains(renamed)
+            assertEquals(renamed, runBlocking { dao.getById(id)!!.recipe.category })
+            val names = runBlocking { categories.names.first() }
+            assertFalse(old in names)
+            assertTrue(fresh in names)
+        } finally {
+            runBlocking {
+                for (name in listOf(old, fresh, renamed)) {
+                    if (name in categories.names.first()) categories.delete(name)
+                }
+            }
+        }
+    }
+
     @Test fun manageCategoryFromBothScreensKeepsFilterAndEditorInSync() {
         val categories = app.services.recipeCategories
         val old = "旧" + System.nanoTime()
