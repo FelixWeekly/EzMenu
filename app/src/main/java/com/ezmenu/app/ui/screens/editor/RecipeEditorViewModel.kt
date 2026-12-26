@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -35,6 +36,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.ezmenu.app.data.local.entity.EditorDraftEntity
+import java.text.Normalizer
 
 /**
  * 编辑器里的食材行。
@@ -50,7 +52,11 @@ data class EditableIngredient(
     val isRawAmount: Boolean = false,
     val groupId: Long = 0,
     val original: IngredientEntity? = null,
-)
+) {
+    // A partially filled row is still the user's work, even before it has a name.
+    val needsName: Boolean
+        get() = name.isBlank() && (amountText.isNotBlank() || (unit.isNotBlank() && unit != "克"))
+}
 
 data class EditableStep(
     val uid: Long,
@@ -156,14 +162,23 @@ class RecipeEditorViewModel(
                 originalPayload = EditorDraftCodec.encode(_uiState.value)
                 repository.journalDao?.draft(draftKey)?.let { draft ->
                     require(draft.recipeId == editingId)
-                    _uiState.value = EditorDraftCodec.decode(draft.payload,_uiState.value)
-                    savedPayload = EditorDraftCodec.encode(_uiState.value)
-                    uidCounter = maxOf(uidCounter,(_uiState.value.ingredients.map{it.uid}+_uiState.value.steps.map{it.uid}+_uiState.value.groups.map{kotlin.math.abs(it.id)}).maxOrNull()?:0)
+                    val restored = EditorDraftCodec.decode(draft.payload, _uiState.value)
+                    uidCounter = maxOf(
+                        uidCounter,
+                        restored.ingredients.maxOfOrNull { it.uid } ?: 0L,
+                        restored.steps.maxOfOrNull { it.uid } ?: 0L,
+                        restored.groups.maxOfOrNull { kotlin.math.abs(it.id) } ?: 0L,
+                    )
+                    savedPayload = EditorDraftCodec.encode(restored)
+                    _uiState.value = restored.copy(autosavedAt = draft.updatedAt)
                 }
-                _uiState.update { it.copy(loading = false) }
-                uiState.map { it.copy(toast = null, autosavedAt = 0) }.distinctUntilChanged().collect {
-                    flushDraft()
+                val batch = savedStateHandle.get<String>(ACTIVE_BATCH)
+                _uiState.update {
+                    it.copy(loading = false, batchSheetVisible = batch != null, batchText = batch.orEmpty())
                 }
+                uiState.map { it.copy(toast = null, autosavedAt = 0, batchSheetVisible = false, batchText = "") }
+                    .distinctUntilChanged()
+                    .collect { flushDraft() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -239,9 +254,10 @@ class RecipeEditorViewModel(
                 savedPayload = payload
                 _uiState.update { it.copy(autosavedAt = now) }
             }
+            _uiState.update { if (it.toast == AUTOSAVE_ERROR) it.copy(toast = null) else it }
             true
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { _uiState.update { it.copy(toast = "草稿暂存失败，请重试") }; false }
+        catch (e: Exception) { _uiState.update { it.copy(toast = AUTOSAVE_ERROR) }; false }
     }
 
     suspend fun discardDraft(): Boolean = draftLock.withLock {
@@ -251,9 +267,6 @@ class RecipeEditorViewModel(
             true
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { _uiState.update { it.copy(toast = "草稿移除失败，请重试") }; false }
-    }
-    fun onApplyParsed(rows: List<EditableIngredient>) = _uiState.update { state ->
-        state.copy(ingredients=state.ingredients.filter{it.name.isNotBlank()}+rows.map{it.copy(uid=nextUid())},batchSheetVisible=false,batchText="")
     }
     // Keep pending autosaves, the clean baseline and the active form on the same category.
     suspend fun manageCategory(categories: RecipeCategories, old: String, replacement: String?) = draftLock.withLock {
@@ -285,7 +298,9 @@ class RecipeEditorViewModel(
     fun onSetStepTimer(uid: Long,seconds: Int?)=onStepChange(uid){it.copy(timerSeconds=seconds?.coerceIn(1,86400))}
     // ------------------------------------------------------------ 基础字段
 
-    fun onTitleChange(value: String) = _uiState.update { it.copy(title = value) }
+    fun onTitleChange(value: String) = _uiState.update {
+        it.copy(title = value, toast = it.toast.takeUnless { error -> error == MISSING_TITLE && value.isNotBlank() })
+    }
 
     fun onStoryChange(value: String) = _uiState.update { it.copy(story = value) }
 
@@ -298,18 +313,23 @@ class RecipeEditorViewModel(
     fun onCoverChange(ref: String?) = _uiState.update { it.copy(coverRef = ref) }
 
     suspend fun applyPickedPhoto(stepId: Long?, ref: String) {
+        // Activity results can arrive before the saved draft (and its stable step IDs) is loaded.
         uiState.first { !it.loading }
-        _uiState.update { state ->
+        val updated = _uiState.updateAndGet { state ->
             when {
                 state.loadError != null -> state.copy(toast = "食谱无法读取，配图未更改")
-                stepId == null -> state.copy(coverRef = ref)
+                state.isSaving || suppressAutosave || saveCompleted -> state.copy(toast = "本次编辑已结束，照片未添加")
+                ref.isBlank() -> state.copy(toast = "照片导入失败，请重试")
+                stepId == null -> state.copy(coverRef = ref, toast = null)
                 state.steps.none { it.uid == stepId } -> state.copy(toast = "该步骤已不存在，配图未更改")
-                else -> state.copy(steps = state.steps.map { if (it.uid == stepId) it.copy(imageRef = ref) else it })
+                else -> state.copy(
+                    steps = state.steps.map { if (it.uid == stepId) it.copy(imageRef = ref) else it },
+                    toast = null,
+                )
             }
         }
+        if (updated.toast == null) flushDraft()
     }
-
-    fun onCoverImportFailed() = _uiState.update { it.copy(toast = "封面导入失败，请重新选择图片") }
 
     // ------------------------------------------------------------ 食材行
 
@@ -318,19 +338,21 @@ class RecipeEditorViewModel(
     }
 
     fun onRemoveIngredient(uid: Long) = _uiState.update { state ->
-        state.copy(ingredients = state.ingredients.filterNot { it.uid == uid })
+        state.withIngredients(state.ingredients.filterNot { it.uid == uid })
     }
 
     fun onIngredientChange(uid: Long, transform: (EditableIngredient) -> EditableIngredient) =
         _uiState.update { state ->
-            state.copy(
-                ingredients = state.ingredients.map { if (it.uid == uid) transform(it) else it },
-            )
+            state.withIngredients(state.ingredients.map { if (it.uid == uid) transform(it) else it })
         }
 
-    /** 单位快捷切换（设计稿里只有 JS 新建出来的行才有这个功能）。 */
+    private fun EditorUiState.withIngredients(rows: List<EditableIngredient>) = copy(
+        ingredients = rows,
+        toast = toast.takeUnless { it == MISSING_NAME && rows.none(EditableIngredient::needsName) },
+    )
+
     fun onIngredientUnitChange(uid: Long, unit: String) =
-        onIngredientChange(uid) { it.copy(unit = unit, isRawAmount = false) }
+        onIngredientChange(uid) { it.copy(unit = unit) }
 
     /** 在两组常见单位之间轮换，对应设计稿静态行里那个不可编辑的单位文案。 */
     fun onIngredientCycleUnit(uid: Long) = onIngredientChange(uid) { row ->
@@ -366,7 +388,8 @@ class RecipeEditorViewModel(
     fun onCloneStep(uid: Long) = _uiState.update { state ->
         val index = state.steps.indexOfFirst { it.uid == uid }
         if (index < 0) return@update state
-        val copy = state.steps[index].copy(uid = nextUid())
+        val source = state.steps[index]
+        val copy = source.copy(uid = nextUid(), original = source.original?.copy(id = 0))
         state.copy(steps = state.steps.toMutableList().apply { add(index + 1, copy) })
     }
 
@@ -380,35 +403,38 @@ class RecipeEditorViewModel(
 
     // ------------------------------------------------------------ 批量导入
 
-    fun onOpenBatchSheet() = _uiState.update { it.copy(batchSheetVisible = true) }
-
-    fun onCloseBatchSheet() = _uiState.update { it.copy(batchSheetVisible = false) }
-
-    fun onBatchTextChange(value: String) = _uiState.update { it.copy(batchText = value) }
-
-    /** 「填入吐司样例」——文案逐字取自设计稿。 */
-    fun onFillSample() = _uiState.update {
-        it.copy(
-            batchText = listOf(
-                "厚切吐司 2片",
-                "鲜牛奶 80ml",
-                "有机鸡蛋 1颗",
-                "黄油 15克",
-                "肉桂粉 适量",
-            ).joinToString("\n"),
-        )
+    // Restore an open dialog across process death, without making cancelled input a recipe draft.
+    fun onOpenBatchSheet() {
+        savedStateHandle[ACTIVE_BATCH] = _uiState.value.batchText
+        _uiState.update { it.copy(batchSheetVisible = true) }
     }
 
-    /**
-     * 解析并录入。
-     *
-     * 设计稿这里是个**空壳**：只弹「✨ 智能识别成功！食材已更新」然后关掉弹层，
-     * 一行都不会真的加进去。这里做真实解析，支持两种行式：
-     *   「厚切吐司 2片」  → 名称 + 数量 + 单位
-     *   「肉桂粉 适量」   → 名称 + 不可换算的描述
-     * 解析不出数量与单位的行按「名称 + 适量」处理，而不是丢弃 ——
-     * 用户粘贴的东西默默消失比解析得不准更让人困惑。
-     */
+    fun onCloseBatchSheet() {
+        savedStateHandle.remove<String>(ACTIVE_BATCH)
+        _uiState.update { it.copy(batchSheetVisible = false) }
+    }
+
+    fun onBatchTextChange(value: String) {
+        if (_uiState.value.batchSheetVisible) savedStateHandle[ACTIVE_BATCH] = value
+        _uiState.update { it.copy(batchText = value) }
+    }
+
+    fun onApplyParsed(rows: List<EditableIngredient>) {
+        if (rows.isEmpty()) return
+        val parsed = rows.map { it.copy(uid = nextUid()) }
+        savedStateHandle.remove<String>(ACTIVE_BATCH)
+        _uiState.update { state ->
+            val kept = state.ingredients.filterNot {
+                it.groupId == 0L && it.original == null && it.name.isBlank() && !it.needsName
+            }
+            state.copy(ingredients = kept + parsed, batchSheetVisible = false, batchText = "")
+        }
+    }
+
+    fun onFillSample() = onBatchTextChange(
+        listOf("厚切吐司 2片", "鲜牛奶 80ml", "有机鸡蛋 1颗", "黄油 15克", "肉桂粉 适量").joinToString("\n")
+    )
+
     fun onApplyBatch() {
         val lines = _uiState.value.batchText.lines().map { it.trim() }.filter { it.isNotEmpty() }
         if (lines.isEmpty()) {
@@ -416,19 +442,8 @@ class RecipeEditorViewModel(
             return
         }
 
-        val parsed = lines.map { line -> parseIngredientLine(line, nextUid()) }
-        _uiState.update { state ->
-            // 已有空行就复用它，避免末尾堆一堆空输入框
-            val blanks = state.ingredients.filter { it.name.isBlank() }
-            val kept = state.ingredients.filterNot { it.name.isBlank() }
-            val merged = kept + parsed + blanks.drop(parsed.size)
-            state.copy(
-                ingredients = merged,
-                batchSheetVisible = false,
-                batchText = "",
-                toast = "已识别 ${parsed.size} 项食材",
-            )
-        }
+        onApplyParsed(lines.mapIndexed { index, line -> parseIngredientLine(line, index.toLong()) })
+        _uiState.update { it.copy(toast = "已识别 ${lines.size} 项食材") }
     }
 
     // ------------------------------------------------------------ 保存
@@ -441,10 +456,14 @@ class RecipeEditorViewModel(
         val state = _uiState.value
         if (state.loading || state.loadError != null || state.isSaving || saveCompleted) return
         if (!asDraft && state.title.isBlank()) {
-            _uiState.update { it.copy(toast = "请先填写菜谱名称") }
+            _uiState.update { it.copy(toast = MISSING_TITLE) }
             return
         }
-        _uiState.update { it.copy(isSaving = true) }
+        if (state.ingredients.any(EditableIngredient::needsName)) {
+            _uiState.update { it.copy(toast = MISSING_NAME) }
+            return
+        }
+        _uiState.update { it.copy(isSaving = true, toast = null) }
         viewModelScope.launch {
             try {
                 val result = draftLock.withLock {
@@ -481,7 +500,7 @@ class RecipeEditorViewModel(
                 (row.original ?: IngredientEntity(groupId = 0, recipeId = 0, name = row.name)).copy(
                     name = row.name,
                     baseAmount = amount,
-                    unitLabel = if (amount == null) "" else row.unit,
+                    unitLabel = row.unit,
                     gramsPerUnit = row.original?.gramsPerUnit?.takeIf { row.unit == row.original.unitLabel && amount != null },
                     rawDisplay = if (amount == null) row.amountText.ifBlank { "适量" } else null,
                 )
@@ -516,6 +535,11 @@ class RecipeEditorViewModel(
     }
 
     companion object {
+        private const val ACTIVE_BATCH = "activeIngredientBatch"
+        private const val MISSING_TITLE = "请先填写菜谱名称"
+        private const val MISSING_NAME = "有食材只填了用量或单位，请补充名称或删除该行"
+        private const val AUTOSAVE_ERROR = "草稿暂存失败，请重试"
+
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]
@@ -524,48 +548,39 @@ class RecipeEditorViewModel(
             }
         }
 
-        private val UNIT_WORDS = setOf(
-            "g", "ml", "克", "千克", "kg", "片", "个", "颗", "只", "根", "枝",
-            "勺", "把", "盒", "瓶", "张", "瓣", "条", "适量", "少许",
-        )
+        private val UNIT_WORDS = listOf(
+            "g", "kg", "ml", "L", "克", "千克", "公斤", "斤", "两", "毫升", "升",
+            "片", "个", "块", "颗", "只", "根", "枝", "把", "盒", "瓶", "张", "瓣", "条",
+            "勺", "小勺", "大勺", "茶匙", "汤匙", "杯", "碗", "包", "袋", "棵", "朵", "枚",
+        ).sortedByDescending { it.length }
+        private val RAW_WORDS = listOf("适量", "少许", "若干")
 
-        /**
-         * 解析一行食材。
-         *
-         * 支持「厚切吐司 2片」「鲜牛奶 80ml」「肉桂粉 适量」。
-         * 也容忍用空格分隔写法的「鲜牛奶 80 ml」。
-         */
+        private fun Char.isSeparator() = isWhitespace() || this == ':' || this == '：'
+
+        /** 从行尾拆分数量与单位，保留含空格或数字的食材名和无法确认的原文。 */
         fun parseIngredientLine(line: String, uid: Long): EditableIngredient {
-            // 纯描述量（没有数字）
-            val rawMatch = Regex("""^(\S+)\s+(适量|少许|若干)$""").find(line)
-            if (rawMatch != null) {
-                return EditableIngredient(
-                    uid = uid,
-                    name = rawMatch.groupValues[1],
-                    amountText = rawMatch.groupValues[2],
-                    isRawAmount = true,
-                )
+            val text = line.trim()
+            fun raw(name: String, amount: String) =
+                EditableIngredient(uid, name, amount, unit = "", isRawAmount = true)
+            val description = RAW_WORDS.firstOrNull { text.endsWith(it) }
+            if (description != null) {
+                val name = text.dropLast(description.length).trimEnd { it.isSeparator() }
+                if (name.isNotEmpty()) return raw(name, description)
             }
 
-            // 名称 + 数字 + 单位（单位可紧贴数字，也可用空格隔开）
-            val m = Regex("""^(.+?)\s+([\d.]+)\s*([^\d\s]*)\s*$""").find(line)
-            if (m != null) {
-                val name = m.groupValues[1].trim()
-                val amount = m.groupValues[2]
-                val unit = m.groupValues[3].ifBlank { "克" }
-                if (unit in UNIT_WORDS || unit.isBlank()) {
-                    return EditableIngredient(
-                        uid = uid,
-                        name = name,
-                        amountText = amount,
-                        unit = unit,
-                        isRawAmount = false,
-                    )
-                }
+            val unit = UNIT_WORDS.firstOrNull { text.endsWith(it, ignoreCase = true) }
+            val rest = text.dropLast(unit?.length ?: 0).trimEnd()
+            val number = if (rest.endsWith("半")) "半" else rest.takeLastWhile { it.isDigit() || it in ".．" }
+            val prefix = rest.dropLast(number.length)
+            val name = prefix.trimEnd { it.isSeparator() }
+            // 无单位时要求显式分隔，避免把「维生素B12」误读成 12 克。
+            if (number.isNotEmpty() && name.isNotEmpty() && (unit != null || prefix.last().isSeparator()) &&
+                name.last() !in "/／-–~～至") {
+                val amount = if (number == "半") "0.5" else Normalizer.normalize(number, Normalizer.Form.NFKC)
+                if (amount.toDoubleOrNull()?.isFinite() == true)
+                    return EditableIngredient(uid, name, amount, unit ?: "克")
             }
-
-            // 兜底：整行当名称，数量记为「适量」。宁可粗略也不丢弃用户粘贴的内容。
-            return EditableIngredient(uid = uid, name = line, amountText = "适量", isRawAmount = true)
+            return raw(text, "适量")
         }
     }
 }

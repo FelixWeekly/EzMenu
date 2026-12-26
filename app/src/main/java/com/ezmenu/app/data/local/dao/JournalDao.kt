@@ -7,17 +7,27 @@ import kotlinx.coroutines.flow.Flow
 data class JournalListItem(
     val id: Long, val cookedAt: Long, val servings: Int, val recipeTitle: String,
     val coverRef: String?, val note: String, val nextTime: String, val photosJson: String, val source: String,
+    val currentTitle: String? = null,
 )
 
 data class JournalDish(val recipeId: Long?, val title: String, val meals: Int)
 data class DraftListing(val listKey: String, val recipeId: Long?, val title: String, val updatedAt: Long, val isRecipeDraft: Boolean)
+data class DraftSearchRow(@Embedded val listing: DraftListing, val payload: String)
+
+private const val EDIT_COLUMNS = """
+    'edit:' || d.key AS listKey, d.recipeId, d.title, d.updatedAt, COALESCE(r.isDraft,0) AS isRecipeDraft
+"""
+private const val VISIBLE_EDITS = """
+    FROM editor_drafts d LEFT JOIN recipes r ON r.id=d.recipeId
+    WHERE d.recipeId IS NULL OR (r.id IS NOT NULL AND r.trashedAt IS NULL)
+"""
 
 @Dao
 interface JournalDao {
     @Query("SELECT * FROM cook_logs WHERE (:recipeId IS NULL OR recipeId=:recipeId) ORDER BY cookedAt DESC,id DESC LIMIT :limit")
     fun timeline(recipeId: Long? = null, limit: Int = 60): Flow<List<CookLogEntity>>
     @Query("""
-        SELECT l.id,l.cookedAt,l.servings,l.recipeTitle,l.coverRef,l.note,l.nextTime,l.photosJson,l.source
+        SELECT l.id,l.cookedAt,l.servings,l.recipeTitle,l.coverRef,l.note,l.nextTime,l.photosJson,l.source,r.title AS currentTitle
         FROM cook_logs l LEFT JOIN recipes r ON r.id=l.recipeId
         WHERE (:recipeId IS NULL OR l.recipeId=:recipeId)
           AND (:detachedTitle IS NULL OR (l.recipeId IS NULL AND l.recipeTitle=:detachedTitle))
@@ -70,10 +80,11 @@ interface JournalDao {
     @Query("SELECT COUNT(*) FROM cook_logs WHERE source='LEGACY'") fun legacyCount(): Flow<Int>
 
     @Query("SELECT * FROM editor_drafts ORDER BY updatedAt DESC") fun drafts(): Flow<List<EditorDraftEntity>>
+    @Query("SELECT $EDIT_COLUMNS, d.payload $VISIBLE_EDITS ORDER BY d.updatedAt DESC, listKey")
+    fun searchableEdits(): Flow<List<DraftSearchRow>>
+
     @Query("""
-        SELECT 'edit:' || d.key AS listKey, d.recipeId, d.title, d.updatedAt, COALESCE(r.isDraft,0) AS isRecipeDraft
-        FROM editor_drafts d LEFT JOIN recipes r ON r.id=d.recipeId
-        WHERE d.recipeId IS NULL OR (r.id IS NOT NULL AND r.trashedAt IS NULL)
+        SELECT $EDIT_COLUMNS $VISIBLE_EDITS
         UNION ALL
         SELECT 'recipe:' || r.id, r.id, r.title, r.updatedAt, r.isDraft FROM recipes r
         WHERE NOT :editsOnly AND r.isDraft=1 AND r.trashedAt IS NULL AND r.origin!='BUILTIN'

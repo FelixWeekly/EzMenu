@@ -15,29 +15,50 @@ import com.ezmenu.app.data.local.entity.RecipeEntity
 import com.ezmenu.app.data.local.entity.RecipeTagCrossRef
 import com.ezmenu.app.data.local.entity.StepEntity
 import com.ezmenu.app.data.local.entity.TagEntity
+import com.ezmenu.app.data.local.relation.RecipeListing
+import com.ezmenu.app.data.local.relation.RecipeSearchRow
 import com.ezmenu.app.data.local.relation.RecipeWithDetails
 import kotlinx.coroutines.flow.Flow
 
-@Dao
-interface RecipeDao {
-    @Transaction
-    @Query("""
-        SELECT r.* FROM recipes r WHERE
+private const val BROWSE_FILTER = """
+        FROM recipes r WHERE
         ((:scope=3 AND r.trashedAt IS NOT NULL) OR (:scope!=3 AND r.trashedAt IS NULL))
         AND (:scope=0 OR :scope=3 OR (:scope=1 AND r.origin!='BUILTIN') OR (:scope=2 AND r.origin='BUILTIN'))
         AND (:mode='trash' OR (:mode='drafts' AND r.isDraft=1) OR (:mode NOT IN ('drafts','trash') AND r.isDraft=0))
         AND (:mode!='favorites' OR r.isFavorite=1)
         AND (NOT :hidePending OR NOT EXISTS (SELECT 1 FROM editor_drafts d WHERE d.recipeId=r.id))
         AND (:category='' OR r.category=:category)
+"""
+private const val BROWSE_SORT = """
+        ORDER BY CASE WHEN :sort='time' THEN r.cookTimeMinutes END ASC,
+        CASE WHEN :sort='cooked' THEN (SELECT MAX(cookedAt) FROM cook_logs c WHERE c.recipeId=r.id AND c.source='USER') END DESC,
+        r.updatedAt DESC,r.id DESC
+"""
+
+@Dao
+interface RecipeDao {
+    @Transaction
+    @Query("""
+        SELECT r.* $BROWSE_FILTER
         AND (r.title LIKE :pattern ESCAPE '\' OR r.subtitle LIKE :pattern ESCAPE '\'
              OR r.author LIKE :pattern ESCAPE '\' OR r.category LIKE :pattern ESCAPE '\'
              OR EXISTS(SELECT 1 FROM ingredients i WHERE i.recipeId=r.id AND i.name LIKE :pattern ESCAPE '\')
              OR EXISTS(SELECT 1 FROM recipe_tags rt JOIN tags t ON t.id=rt.tagId WHERE rt.recipeId=r.id AND t.name LIKE :pattern ESCAPE '\'))
-        ORDER BY CASE WHEN :sort='time' THEN r.cookTimeMinutes END ASC,
-        CASE WHEN :sort='cooked' THEN (SELECT MAX(cookedAt) FROM cook_logs c WHERE c.recipeId=r.id AND c.source='USER') END DESC,
-        r.updatedAt DESC,r.id DESC LIMIT :limit OFFSET :offset
+        $BROWSE_SORT LIMIT :limit OFFSET :offset
     """)
-    fun browse(pattern: String, scope: Int = 1, mode: String = "all", category: String = "", sort: String = "updated", limit: Int = 40, offset: Int = 0, hidePending: Boolean = false): Flow<List<com.ezmenu.app.data.local.relation.RecipeListing>>
+    fun browse(pattern: String, scope: Int = 1, mode: String = "all", category: String = "", sort: String = "updated", limit: Int = 40, offset: Int = 0, hidePending: Boolean = false): Flow<List<RecipeListing>>
+
+    @Transaction
+    @Query("""
+        SELECT r.id, r.title, r.subtitle, r.story, r.author, r.category, r.updatedAt
+        $BROWSE_FILTER $BROWSE_SORT
+    """)
+    fun searchRows(scope: Int, mode: String, category: String, sort: String, hidePending: Boolean):
+        Flow<List<RecipeSearchRow>>
+
+    @Transaction
+    @Query("SELECT * FROM recipes WHERE id IN (:ids)")
+    suspend fun listings(ids: List<Long>): List<RecipeListing>
 
     @Query("SELECT id FROM recipes WHERE sourceKey=:key AND trashedAt IS NULL AND isDraft=0 LIMIT 1")
     fun publishedCopy(key: String): Flow<Long?>

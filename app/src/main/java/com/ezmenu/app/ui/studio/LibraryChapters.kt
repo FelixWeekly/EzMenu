@@ -21,6 +21,7 @@ import com.ezmenu.app.data.local.dao.DraftListing
 import com.ezmenu.app.data.repository.RecipeCategories
 import com.ezmenu.app.data.repository.browsePages
 import com.ezmenu.app.data.repository.pendingDrafts
+import com.ezmenu.app.data.repository.searchDrafts
 import com.ezmenu.app.domain.model.RecipeSnapshot
 import com.ezmenu.app.ui.components.EzPhoto
 import com.ezmenu.app.ui.icons.*
@@ -29,17 +30,20 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 
-@Composable fun LibraryChapter(selection: MutableState<String>, onOpen: (Long)->Unit,onEdit: (Long?)->Unit, resumeDraft: (DraftListing) -> Unit, onNew: (String?)->Unit,onDiscover: ()->Unit,onCook: (Long,Int)->Unit,onDrafts: () -> Unit) {
+@Composable fun LibraryChapter(selection: MutableState<String>, onOpen: (Long)->Unit,onEdit: (Long?)->Unit, resumeDraft: (DraftListing) -> Unit, onNew: (String?)->Unit,onDiscover: ()->Unit,onCook: (Long,Int)->Unit,onDrafts: () -> Unit, searchInspiration: (String) -> Unit) {
     val s=LocalStudio.current
     val wide=androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width / androidx.compose.ui.platform.LocalDensity.current.density >= 840f
     var query by rememberSaveable{mutableStateOf("")};var mode by rememberSaveable{mutableStateOf("all")}
     var category by selection
     var sort by rememberSaveable{mutableStateOf("updated")};var limit by rememberSaveable{mutableIntStateOf(40)}
     val rows = key(query.trim(), mode, category, sort) {
-        remember { s.database.browsePages(snapshotFlow { limit }.flowOn(Dispatchers.Main.immediate), query, 1, mode, category, sort) }.collectAsStateWithLifecycle(null).value
+        remember {
+            s.database.browsePages(snapshotFlow { limit }.flowOn(Dispatchers.Main.immediate), query, 1, mode, category, sort)
+                .afterTyping(query)
+        }.collectAsStateWithLifecycle(null).value
     }
     val pending: List<DraftListing>? = if (mode != "drafts") emptyList() else key(query.trim(), category) {
-        remember(limit) { s.database.pendingDrafts(query, category, limit + 1) }.collectAsStateWithLifecycle(null).value
+        remember(limit) { s.database.pendingDrafts(query, category, limit + 1).afterTyping(query) }.collectAsStateWithLifecycle(null).value
     }
     val ranked by s.recipeCategories.rankedNames.collectAsStateWithLifecycle(null)
     val categories = if (category == RecipeCategories.UNCATEGORIZED) listOf(category) + ranked.orEmpty() else ranked.orEmpty()
@@ -106,8 +110,9 @@ import kotlinx.coroutines.Dispatchers
                             }
                         }
                     }
+                    SearchBox(query, { query = it; limit = 40 }, "搜索菜名、食材或标签", Modifier.testTag("library-search"),
+                        hint = "支持全拼、首字母和空格分词，试试 fqcd")
                     if (!emptyKitchen) {
-                        SearchBox(query,{query=it;limit=40},"搜索菜名、食材或标签")
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
                             listOf("all" to "全部","favorites" to "收藏","drafts" to "草稿").forEach{(key,label)->
                                 Column(Modifier.padding(end=20.dp),horizontalAlignment=Alignment.CenterHorizontally){
@@ -137,7 +142,7 @@ import kotlinx.coroutines.Dispatchers
                             }
                         }
                     }
-                    drafts.firstOrNull()?.let { draft ->
+                    drafts.firstOrNull()?.takeIf { query.isBlank() }?.let { draft ->
                         if (mode == "drafts") TextButton(onDrafts) { Text("打开草稿箱") }
                         else TextButton({ resumeDraft(draft) }, contentPadding = PaddingValues(0.dp)) {
                             MsIcon(MsGlyph.HistoryEdu); Spacer(Modifier.width(8.dp)); Text("继续编写 · " + draft.title.ifBlank { "未命名食谱" })
@@ -171,7 +176,7 @@ import kotlinx.coroutines.Dispatchers
                         Button(::newRecipe) { Text("写第一道食谱") }
                         OutlinedButton(onDiscover) { Text("从灵感收录") }
                     }
-                } else EmptyChapter(title, action = when {
+                } else EmptyChapter(title, body = if (query.isNotBlank()) "试试拼音首字母，或用空格分开菜名和食材。" else "", action = when {
                     emptyCategory -> "新建食谱"
                     filtered -> "清除筛选"
                     mode == "favorites" -> "查看全部食谱"
@@ -189,6 +194,15 @@ import kotlinx.coroutines.Dispatchers
             }
             items(visible,key={it.recipe.id}){r->RecipeTile(r,Modifier.animateItem(fadeInSpec=tween(180),placementSpec=tween(280),fadeOutSpec=tween(100)),onClick={if(r.recipe.isDraft)onEdit(r.recipe.id)else onOpen(r.recipe.id)})}
             if(rows.orEmpty().size>limit || pending.orEmpty().size>limit)item(key="library-more",span={GridItemSpan(maxLineSpan)}){TextButton({limit+=40}){Text("加载更多")}}
+            if (query.isNotBlank() && rows != null && mode != "drafts") {
+                item(key = "search-inspiration", span = { GridItemSpan(maxLineSpan) }) {
+                    OutlinedButton({ searchInspiration(query.trim()) }) {
+                        MsIcon(MsGlyph.Explore, size = 18.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("在灵感中搜索", maxLines = 1)
+                    }
+                }
+            }
         }
     }
     if (showCategories) RecipeCategoryDialog(
@@ -225,9 +239,9 @@ import kotlinx.coroutines.Dispatchers
     }
 }
 
-@Composable fun InspirationChapter(onOpen: (Long)->Unit) {
+@Composable fun InspirationChapter(onOpen: (Long)->Unit, search: MutableState<String>) {
     val s=LocalStudio.current; val scope=rememberCoroutineScope { kotlinx.coroutines.Dispatchers.Main.immediate }
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by search
     var input by rememberSaveable { mutableStateOf("") }
     val pantry by s.settingsRepository.pantrySelection.collectAsStateWithLifecycle(null, context = Dispatchers.Main.immediate)
     val feedback = LocalStudioFeedback.current
@@ -239,7 +253,9 @@ import kotlinx.coroutines.Dispatchers
         }
     }
     val searching = query.isNotBlank()
-    val rows = key(query.trim()) { remember { s.recipeRepository.browse(query,2,limit=200) }.collectAsStateWithLifecycle(null).value }
+    val rows = key(query.trim()) {
+        remember { s.recipeRepository.browse(query, 2, limit = 200).afterTyping(query) }.collectAsStateWithLifecycle(null).value
+    }
     val selection = pantry ?: return
     var page by rememberSaveable(selection) { mutableIntStateOf(0) }
     val recommendations = if (searching) null else key(selection) {
@@ -252,7 +268,8 @@ import kotlinx.coroutines.Dispatchers
     LazyVerticalGrid(GridCells.Adaptive(144.dp),Modifier.testTag("inspiration-grid"),contentPadding=PaddingValues(StudioMargin),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
         item(span={GridItemSpan(maxLineSpan)}){Column(verticalArrangement=Arrangement.spacedBy(14.dp)){
             ChapterHeading("灵感")
-            SearchBox(query,{query=it},"搜索灵感食谱")
+            SearchBox(query, { query = it }, "搜索灵感食谱", Modifier.testTag("inspiration-search"),
+                hint = "支持全拼、首字母和空格分词")
         }}
         if (!searching) item(key = "pantry-controls", span = { GridItemSpan(maxLineSpan) }) {
             PantryControls(
@@ -322,17 +339,25 @@ import kotlinx.coroutines.Dispatchers
 
 @Composable fun DraftsChapter(onBack: () -> Unit, resumeDraft: (DraftListing?) -> Unit) {
     val db = LocalStudio.current.database
-    val dao = db.journalDao()
     val feedback = LocalStudioFeedback.current
     val scope = rememberCoroutineScope()
     var removing by remember { mutableStateOf<DraftListing?>(null) }
     var busy by remember { mutableStateOf(false) }
     var limit by rememberSaveable { mutableIntStateOf(40) }
-    val drafts by remember(limit) { dao.draftListings(limit + 1) }.collectAsStateWithLifecycle(null)
+    var query by rememberSaveable { mutableStateOf("") }
+    val drafts = key(query.trim()) {
+        remember(limit) { db.searchDrafts(query, limit + 1).afterTyping(query) }.collectAsStateWithLifecycle(null).value
+    }
     Column {
         StudioTopBar("草稿箱", onBack)
         LazyColumn(contentPadding = PaddingValues(StudioMargin), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            item(key = "draft-search") {
+                SearchBox(query, { query = it; limit = 40 }, "搜索草稿、食材或标签", Modifier.testTag("draft-search"))
+            }
             if (drafts == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            else if (drafts.isEmpty() && query.isNotBlank()) item {
+                EmptyChapter("没有找到相关草稿", action = "查看全部草稿") { query = ""; limit = 40 }
+            }
             else if (drafts.orEmpty().isEmpty()) item { EmptyChapter("暂无草稿", action = "新建食谱", onAction = { resumeDraft(null) }) }
             items(drafts.orEmpty().take(limit), key = { it.listKey }) { draft ->
                 Surface({ resumeDraft(draft) }, shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest) {

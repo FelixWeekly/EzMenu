@@ -70,6 +70,7 @@ import com.ezmenu.app.data.local.dao.DraftListing
         }
     }
     val libraryCategory = rememberSaveable { mutableStateOf("") }
+    val inspirationQuery = rememberSaveable { mutableStateOf("") }
     val categoryChanged: (String, String?) -> Unit = { old, replacement ->
         if (libraryCategory.value == old) libraryCategory.value = replacement.orEmpty()
     }
@@ -81,10 +82,11 @@ import com.ezmenu.app.data.local.dao.DraftListing
                 composable("library") {
                     CompositionLocalProvider(LocalCoverVisibility provides this) {
                         LibraryChapter(libraryCategory, open, editor, resumeDraft, { category -> nav.navigate(Routes.editor(null, category)) },
-                            { selectTab("discover") }, cook, { nav.navigate("drafts") })
+                            { selectTab("discover") }, cook, { nav.navigate("drafts") },
+                            { query -> inspirationQuery.value = query; selectTab("discover") })
                     }
                 }
-                composable("discover") { InspirationChapter(open) }
+                composable("discover") { InspirationChapter(open, inspirationQuery) }
                 composable("journal") { JournalChapter(onOpen={nav.navigate("entry/"+it)}, onDiscover={selectTab("discover")}) }
                 composable("profile") { ProfileChapter({nav.navigate("settings")},{nav.navigate("archive")},{nav.navigate("trash")},{nav.navigate("drafts")},{nav.navigate("about")}) }
                 composable("settings") { SettingsChapter { nav.popBackStack() } }

@@ -16,11 +16,11 @@
   </picture>
 </p>
 
-[![Version](https://img.shields.io/badge/version-1.3.2-98502F?style=flat-square)](https://github.com/FelixWeekly/EzMenu/releases/tag/v1.3.2)
+[![Version](https://img.shields.io/badge/version-1.4.0-98502F?style=flat-square)](https://github.com/FelixWeekly/EzMenu/releases/tag/v1.4.0)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-687A58?style=flat-square&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack_Compose-7B6254?style=flat-square&logo=kotlin&logoColor=white)
 
-[下载安装](https://github.com/FelixWeekly/EzMenu/releases/tag/v1.3.2) · [功能](#能做些什么) · [界面](#从记录到下一餐) · [构建](#在本地运行) · [验收记录](VERIFICATION.md)
+[下载安装](https://github.com/FelixWeekly/EzMenu/releases/tag/v1.4.0) · [功能](#能做些什么) · [界面](#从记录到下一餐) · [构建](#在本地运行) · [验收记录](VERIFICATION.md)
 
 </div>
 
@@ -44,6 +44,15 @@
 | 记住这次的味道 | 每餐保存当时的配方、实际份量、最多三张成品照、心得和下次调整。之后修改原菜，仍能回看这一餐。 |
 | 收藏、整理与找回 | 搜索菜名、食材或标签，分类、排序、收藏，随时返回草稿箱与回收站。 |
 | 留存自己的档案 | 导出含照片的完整备份，校验后恢复。选错有效档案时，可以导出恢复前副本再找回原内容。 |
+
+### 1.4.0 拍照、编辑与搜索
+
+- 食谱封面、步骤配图和手记成品照都能直接打开系统相机，也能从相册选择。拍摄前会先保存当前食谱草稿。取消或导入失败时保留原图。手记仍需点击「保存手记」。
+- 点照片可看大图。点「编辑」可旋转、选比例、双指缩放或拖动构图。点「应用」后另存照片，其他步骤和历史手记引用的原图保持不变。
+- 编辑页顶栏的锅形按钮可跳到烹饪步骤。批量录入时每行写一种食材，例如「番茄2个」「牛奶 80 ml」「盐：少许」。确认前可逐行修改或返回原文。
+- 食谱、灵感、草稿箱和手记支持本地搜索。用空格分隔多个条件，例如「牛肉 晚餐」。每个词都要匹配，可以分布在不同字段。个人食谱页还可带着关键词去「灵感」里查找内置食谱。
+- 拼音搜索支持全拼、首字母和大小写混输，输入至少两个字母即可匹配。输入 `fanqiechaodan`、`fqcd` 或 `fq 炒蛋` 都能查找「番茄炒蛋」。用 `lv` 或 `lü` 都能查找「绿」。拼音转换在本机完成，已有食谱无需重新保存。
+- 支持常用别名，如「西红柿」和「番茄」。3–32 个汉字或字母组成的词可以容忍一处错字、漏字或相邻换位。短词、数字和符号不做错字纠正。食谱优先展示直接命中的结果，同级结果沿用所选排序，手记保持时间顺序。
 
 ## 从记录到下一餐
 
@@ -72,14 +81,14 @@
 
 ## 下载安装
 
-当前版本为 **1.3.2 · versionCode 7**，支持 **Android 8.0 及以上**。
+当前版本为 **1.4.0 · versionCode 8**，支持 **Android 8.0 及以上**。
 
 | 文件 | 用途 |
 | --- | --- |
-| [EzMenu-1.3.2-preview.apk](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3.2/EzMenu-1.3.2-preview.apk) | 可直接安装的 Debug 签名预览版，支持从 1.3.1 预览版覆盖升级。 |
-| [EzMenu-1.3.2-unsigned.apk](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3.2/EzMenu-1.3.2-unsigned.apk) | 启用 R8 的 Release 产物，需要所有者使用发布密钥签名后安装分发。 |
-| [SHA256SUMS.txt](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3.2/SHA256SUMS.txt) | 两个 APK 的 SHA-256 校验值。 |
-| [构建清单](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3.2/manifest.json) · [验收摘要](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3.2/verification.json) | 包内版本、签名、对应源码及本轮验证结果。 |
+| [EzMenu-1.4.0-preview.apk](https://github.com/FelixWeekly/EzMenu/releases/download/v1.4.0/EzMenu-1.4.0-preview.apk) | 可直接安装的 Debug 签名预览版，支持从 1.3.2 预览版覆盖升级。 |
+| [EzMenu-1.4.0-unsigned.apk](https://github.com/FelixWeekly/EzMenu/releases/download/v1.4.0/EzMenu-1.4.0-unsigned.apk) | 启用 R8 的 Release 产物，需要所有者使用发布密钥签名后安装分发。 |
+| [SHA256SUMS.txt](https://github.com/FelixWeekly/EzMenu/releases/download/v1.4.0/SHA256SUMS.txt) | 两个 APK 的 SHA-256 校验值。 |
+| [构建清单](https://github.com/FelixWeekly/EzMenu/releases/download/v1.4.0/manifest.json) · [验收摘要](https://github.com/FelixWeekly/EzMenu/releases/download/v1.4.0/verification.json) | 包内版本、签名、对应源码及本轮验证结果。 |
 
 更早的安装包可在 [Releases](https://github.com/FelixWeekly/EzMenu/releases) 中找到。
 
@@ -139,6 +148,12 @@ python tools/visual_matrix.py --adb E:/sdk_AS/platform-tools/adb.exe --serial em
 
 # 分阶段核对真正的进程重启
 python tools/restart_probe.py --adb E:/sdk_AS/platform-tools/adb.exe --serial emulator-5554
+
+# 在专用模拟器上从食谱首页开始，先完成系统相机的首次设置。
+# 脚本会在拍照期间结束应用进程，检查重建后只有第 2 步收到一张照片。
+python tools/picker_restart_probe.py --adb E:/sdk_AS/platform-tools/adb.exe --serial emulator-5554 --camera --output build/camera-probe.json
+
+# 将 --camera 换成 --image 后跟本地 PNG 路径，可验证系统选图回传。
 ```
 
 恢复和容量测试应使用隔离测试数据。各探针的设备与输入参数可通过 `--help` 查看。
@@ -147,7 +162,7 @@ python tools/restart_probe.py --adb E:/sdk_AS/platform-tools/adb.exe --serial em
 
 ## 验证与工程
 
-分类匹配、覆盖升级和构建验证结果见 [1.3.2 验收摘要](https://github.com/FelixWeekly/EzMenu/releases/download/v1.3.2/verification.json)。
+搜索、拍照编辑、覆盖升级和构建验证结果见 [1.4.0 验收摘要](https://github.com/FelixWeekly/EzMenu/releases/download/v1.4.0/verification.json)。
 
 | 检查 | 1.2 验收结果 |
 | --- | --- |

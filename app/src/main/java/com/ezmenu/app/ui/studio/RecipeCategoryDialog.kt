@@ -21,6 +21,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ezmenu.app.R
 import com.ezmenu.app.data.repository.RecipeCategories
 import com.ezmenu.app.domain.CategoryMatcher
+import com.ezmenu.app.domain.SearchQuery
 import com.ezmenu.app.ui.icons.MsGlyph
 import com.ezmenu.app.ui.icons.MsIcon
 import kotlinx.coroutines.CancellationException
@@ -149,11 +150,15 @@ fun RecipeCategoryDialog(
                 val noCategory = if (library) "" else RecipeCategories.UNCATEGORIZED
                 val currentName = if (library && current == RecipeCategories.UNCATEGORIZED) current
                     else current.takeIf(RecipeCategories::isCategoryName) ?: noCategory
-                val choices = categories.orEmpty().sorted()
+                val choices = remember(categories) { categories.orEmpty().sorted() }
                 if (choices.size > 6 || query.isNotEmpty()) {
                     SearchBox(query, { query = it }, "搜索分类")
                 }
-                val showUncategorized = library && RecipeCategories.UNCATEGORIZED_LABEL.contains(query.trim())
+                val search = remember(query) { SearchQuery(query) }
+                val showUncategorized = library && search.match(RecipeCategories.UNCATEGORIZED_LABEL) != null
+                val filtered = remember(choices, search) {
+                    choices.filter { search.match(it) != null }
+                }
                 LazyColumn(Modifier.heightIn(max = 300.dp).testTag("category-list")) {
                     if (query.isBlank()) item {
                         val label = if (library) "全部食谱" else RecipeCategories.UNCATEGORIZED_LABEL
@@ -165,7 +170,6 @@ fun RecipeCategoryDialog(
                             onSelect(RecipeCategories.UNCATEGORIZED)
                         }
                     }
-                    val filtered = choices.filter { it.contains(query.trim(), ignoreCase = true) }
                     if (filtered.isEmpty() && query.isNotBlank() && !showUncategorized) item { Text("没有符合条件的分类", Modifier.padding(12.dp)) }
                     items(filtered, key = { it }) { category ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

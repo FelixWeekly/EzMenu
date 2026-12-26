@@ -15,8 +15,8 @@ android {
         applicationId = "com.ezmenu.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 7
-        versionName = "1.3.2"
+        versionCode = 8
+        versionName = "1.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -90,6 +90,7 @@ dependencies {
     // 应用本身不联网，不需要 Coil 的网络引擎。
     implementation(libs.coil.compose)
     implementation(libs.androidx.exifinterface)
+    implementation(libs.tinypinyin)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

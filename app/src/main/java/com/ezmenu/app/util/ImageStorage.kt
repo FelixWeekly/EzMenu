@@ -6,7 +6,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import android.util.Log
-import androidx.core.graphics.scale
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.FileOutputStream
@@ -29,7 +28,8 @@ object ImageStorage {
             context.contentResolver.openInputStream(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
             require(bounds.outWidth > 0 && bounds.outHeight > 0)
             var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_EDGE) sample *= 2
+            // Keep enough detail to crop a 1920px capture, with a bounded decode for large photos.
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_EDGE * 3 / 2) sample *= 2
             val options = BitmapFactory.Options().apply { inSampleSize = sample }
             val decoded = requireNotNull(context.contentResolver.openInputStream(uri).use {
                 BitmapFactory.decodeStream(it, null, options)
@@ -49,14 +49,13 @@ object ImageStorage {
                 ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
                 ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
             }
-            val oriented = if (matrix.isIdentity) decoded else
-                Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also { bitmaps += it }
-            val longest = maxOf(oriented.width, oriented.height)
-            val scaled = if (longest <= MAX_EDGE) oriented else {
+            val longest = maxOf(decoded.width, decoded.height)
+            if (longest > MAX_EDGE) {
                 val ratio = MAX_EDGE.toFloat() / longest
-                oriented.scale((oriented.width * ratio).toInt().coerceAtLeast(1),
-                    (oriented.height * ratio).toInt().coerceAtLeast(1)).also { bitmaps += it }
+                matrix.postScale(ratio, ratio)
             }
+            val scaled = if (matrix.isIdentity) decoded else
+                Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also { bitmaps += it }
             FileOutputStream(target).use { check(scaled.compress(Bitmap.CompressFormat.JPEG, 88, it)) }
             "cover:" + target.name
         } catch (e: CancellationException) {
@@ -64,7 +63,7 @@ object ImageStorage {
             throw e
         } catch (e: Exception) {
             target.delete()
-            Log.e("ImageStorage", "封面保存失败", e)
+            Log.e("ImageStorage", "照片保存失败", e)
             null
         } finally {
             bitmaps.distinct().forEach { it.recycle() }

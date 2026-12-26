@@ -1,7 +1,5 @@
 package com.ezmenu.app.ui.studio
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
@@ -15,7 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.semantics
@@ -25,7 +22,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ezmenu.app.data.repository.JournalRepository
 import com.ezmenu.app.data.local.dao.JournalListItem
 import com.ezmenu.app.ui.components.EzPhoto
-import com.ezmenu.app.util.ImageStorage
+import com.ezmenu.app.ui.components.PhotoActions
+import com.ezmenu.app.ui.components.rememberPhotoImporter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
 
@@ -38,7 +36,7 @@ import kotlinx.coroutines.flow.map
     var choosingDish by rememberSaveable { mutableStateOf(false) }
     var limit by rememberSaveable { mutableIntStateOf(60) }
     val rows = key(query.trim(), recipeId, dishTitle) {
-        remember(limit) { repository.search(query, recipeId, dishTitle.takeIf { recipeId == null }, limit + 1) }
+        remember(limit) { repository.search(query, recipeId, dishTitle.takeIf { recipeId == null }, limit + 1).afterTyping(query) }
             .collectAsStateWithLifecycle(null).value
     }
     fun clearFilters() { query = ""; dishTitle = null; recipeId = null; limit = 60 }
@@ -106,7 +104,7 @@ import kotlinx.coroutines.flow.map
     var query by rememberSaveable { mutableStateOf("") }
     var limit by rememberSaveable { mutableIntStateOf(50) }
     val dishes = key(query.trim()) {
-        remember(limit) { repository.dishes(query, limit + 1) }.collectAsStateWithLifecycle(null).value
+        remember(limit) { repository.dishes(query, limit + 1).afterTyping(query) }.collectAsStateWithLifecycle(null).value
     }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         LazyColumn(Modifier.fillMaxWidth().imePadding(), contentPadding = PaddingValues(start = StudioMargin, end = StudioMargin, bottom = StudioMargin),
@@ -147,18 +145,30 @@ import kotlinx.coroutines.flow.map
     }
     key(log.id) {
         val feedback = LocalStudioFeedback.current
-        val context = LocalContext.current
         val storedPhotos = remember(log.photosJson) { JournalRepository.photos(log.photosJson) }
         val snapshot = remember(log.snapshot) { JournalRepository.snapshot(log.snapshot) }
         var note by rememberSaveable { mutableStateOf(log.note) }
         var next by rememberSaveable { mutableStateOf(log.nextTime) }
         var photos by rememberSaveable { mutableStateOf(storedPhotos) }
         var saving by remember { mutableStateOf(false) }
-        var importing by remember { mutableStateOf(false) }
         var confirmDelete by rememberSaveable { mutableStateOf(false) }
         var confirmBack by rememberSaveable { mutableStateOf(false) }
         var message by rememberSaveable { mutableStateOf<String?>(null) }
-        val busy = saving || importing
+        fun changePhoto(index: Int, ref: String?) {
+            photos = photos.toMutableList().apply {
+                if (ref == null) removeAt(index) else set(index, ref)
+            }
+            message = null
+        }
+        val importer = rememberPhotoImporter(onError = { message = it }) { target, ref ->
+            if (target == null && photos.size < 3) {
+                photos = photos + ref
+                message = null
+            } else if (target != null && target.toInt() in photos.indices) {
+                changePhoto(target.toInt(), ref)
+            } else message = "照片列表已变化，请重新添加"
+        }
+        val busy = saving || importer.busy
         val dirty = note.trim() != log.note || next.trim() != log.nextTime || photos != storedPhotos
         val recipeId = log.recipeId
         val sourceAvailable = recipeId != null && key(recipeId) {
@@ -184,25 +194,13 @@ import kotlinx.coroutines.flow.map
         }
         fun back() { if (!busy) { if (dirty) confirmBack = true else onBack() } }
         androidx.activity.compose.BackHandler(enabled = dirty || busy) { back() }
-        val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            if (uri != null && photos.size < 3) {
-                importing = true
-                scope.launch {
-                    try {
-                        val ref = ImageStorage.copyIntoAppStorage(context, uri)
-                        if (ref != null) { photos = photos + ref; message = null } else message = "照片导入失败，请重试"
-                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (e: Exception) { message = "照片导入失败，请重试" }
-                    finally { importing = false }
-                }
-            }
-        }
         Column {
             StudioTopBar("料理手记", ::back, actions = {
                 StudioAction(MsGlyph.Delete, "删除手记", { confirmDelete = true }, enabled = !busy)
                 StudioAction(MsGlyph.Share, "分享", { save { onShare(id) } }, enabled = !busy && snapshot != null)
             })
             message?.let { Text(it, Modifier.padding(horizontal = StudioMargin), color = MaterialTheme.colorScheme.error) }
+            if (importer.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(Modifier.testTag("journal-entry"), contentPadding = PaddingValues(StudioMargin), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 item { Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     EditorialHeading(log.recipeTitle.ifBlank { "旧版料理记录" }, subtitle = dateLabel(log.cookedAt,"yyyy年M月d日 HH:mm") + " · " + log.servings + " 人份")
@@ -213,11 +211,14 @@ import kotlinx.coroutines.flow.map
                     }
                 } }
                 item { SectionTitle("成品照片", action = { Text("${photos.size} / 3", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }) }
-                items(photos) { ref -> Column {
+                itemsIndexed(photos) { index, ref -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     EzPhoto(ref, "成品照片", Modifier.fillMaxWidth().aspectRatio(1.4f).clip(RoundedCornerShape(12.dp)), previewable = true)
-                    TextButton({ photos = photos - ref }, enabled = !busy) { Text("移除照片") }
+                    PhotoActions(importer, !busy, "照片${index + 1}", index.toLong(), ref) { changePhoto(index, it) }
                 } }
-                if (photos.size < 3) item { OutlinedButton({ picker.launch("image/*") }, enabled = !busy) { Text(if (importing) "正在导入…" else "添加照片") } }
+                if (photos.size < 3) item {
+                    if (photos.isNotEmpty()) Text("添加照片", style = MaterialTheme.typography.labelLarge)
+                    PhotoActions(importer, !busy, "成品照片")
+                }
                 item { OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth().testTag("journal-note"), enabled = !busy, label = { Text("心得") }, minLines = 3) }
                 item { OutlinedTextField(next, { next = it }, Modifier.fillMaxWidth().testTag("journal-adjustment"), enabled = !busy, label = { Text("下次调整") }, minLines = 2) }
                 item { Button({ save() }, enabled = dirty && !busy, modifier = Modifier.fillMaxWidth()) { Text(if (saving) "正在保存…" else "保存手记") } }
@@ -230,7 +231,7 @@ import kotlinx.coroutines.flow.map
             title = { Text("删除这篇手记？") },
             text = { Text("本次下厨记录、心得和当时的配方将永久删除，原食谱会保留。") },
             confirmButton = { TextButton({
-                if (!saving && !importing) {
+                if (!busy) {
                     saving = true
                     scope.launch {
                         try {

@@ -9,7 +9,6 @@ import com.ezmenu.app.data.local.entity.StepEntity
 import com.ezmenu.app.data.local.relation.RecipeWithDetails
 import com.ezmenu.app.domain.IngredientAmount
 import com.ezmenu.app.domain.QuantityFormatter
-import com.ezmenu.app.domain.searchPattern
 import com.ezmenu.app.domain.IngredientRecommendations
 import com.ezmenu.app.domain.RecipeIngredients
 import com.ezmenu.app.domain.SavedRecipeResult
@@ -44,7 +43,9 @@ data class RecommendationPage(val recipes: List<MatchedRecipe>, val groupCount: 
  * 这样份量换算、时长文案这类派生逻辑都只在一处发生。
  */
 class RecipeRepository(val dao: RecipeDao, val journalDao: com.ezmenu.app.data.local.dao.JournalDao? = null) {
-    fun browse(query: String = "", scope: Int = 1, mode: String = "all", category: String = "", sort: String = "updated", limit: Int = 40) = dao.browse(searchPattern(query),scope,mode,category,sort,limit)
+    fun browse(query: String = "", scope: Int = 1, mode: String = "all", category: String = "", sort: String = "updated", limit: Int = 40) =
+        if (query.isBlank()) dao.browse("%", scope, mode, category, sort, limit)
+        else dao.matchingRecipes(flowOf(limit), query, scope, mode, category, sort)
 
 
     fun observeLibrary(): Flow<List<RecipeCard>> =
@@ -57,7 +58,7 @@ class RecipeRepository(val dao: RecipeDao, val journalDao: com.ezmenu.app.data.l
         dao.observeDrafts().map { list -> list.map { it.toCard() } }
 
     fun search(query: String): Flow<List<RecipeCard>> =
-        dao.search(searchPattern(query)).map { list -> list.map { it.toCard() } }
+        browse(query, scope = 0, limit = Int.MAX_VALUE).map { list -> list.map { it.toCard() } }
 
     /** 编辑读取原始数值，不能使用已按目标份量换算的详情投影。 */
     suspend fun getForEditing(recipeId: Long): RecipeWithDetails? = dao.getById(recipeId)

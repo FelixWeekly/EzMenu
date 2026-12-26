@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +30,9 @@ import com.ezmenu.app.ui.theme.NewsreaderFamily
 import com.ezmenu.app.data.local.relation.RecipeListing
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onStart
 
 val LocalStudio = staticCompositionLocalOf<ServiceLocator> { error("Studio services unavailable") }
 val StudioMargin = 20.dp
@@ -48,16 +52,48 @@ val StudioMargin = 20.dp
 @Composable fun StudioAction(glyph: MsGlyph,label: String,onClick: ()->Unit,enabled: Boolean=true) {
     IconButton(onClick,enabled=enabled) { MsIcon(glyph,contentDescription=label,tint=if(enabled)MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha=.38f)) }
 }
-@Composable fun SearchBox(value: String,onValue: (String)->Unit,placeholder: String,modifier: Modifier=Modifier) {
+// Search collectors are keyed by the current input. A new keystroke cancels
+// this short delay before Room loads the searchable fields for the previous one.
+internal fun <T> Flow<T>.afterTyping(query: String) = if (query.isBlank()) this else onStart { delay(140) }
+
+@Composable
+fun SearchBox(
+    value: String, onValue: (String) -> Unit, placeholder: String,
+    modifier: Modifier = Modifier, hint: String? = null,
+) {
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    TextField(value,onValue,modifier.fillMaxWidth().border(.75.dp,MaterialTheme.colorScheme.outlineVariant.copy(alpha=.48f),RoundedCornerShape(14.dp)),placeholder={Text(placeholder,style=MaterialTheme.typography.bodyMedium,maxLines=1,overflow=TextOverflow.Ellipsis)},
-        leadingIcon={MsIcon(MsGlyph.Search,tint=MaterialTheme.colorScheme.onSurfaceVariant)},
-        trailingIcon=if(value.isNotEmpty()){{StudioAction(MsGlyph.Close,"清除搜索",{onValue("")})}}else null,
-        singleLine=true,shape=RoundedCornerShape(14.dp),textStyle=MaterialTheme.typography.bodyMedium,
-        keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Search),
-        keyboardActions=androidx.compose.foundation.text.KeyboardActions(onSearch={ focus.clearFocus() }),
-        colors=TextFieldDefaults.colors(focusedContainerColor=MaterialTheme.colorScheme.surfaceContainerLow,unfocusedContainerColor=MaterialTheme.colorScheme.surfaceContainerLow,
-            focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(14.dp)
+    val colors = MaterialTheme.colorScheme
+    Column {
+        TextField(
+            value, onValue,
+            modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+                .border(.75.dp, if (focused) colors.primary else colors.outlineVariant.copy(alpha = .48f), shape),
+            placeholder = { Text(placeholder, style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { MsIcon(MsGlyph.Search, tint = colors.onSurfaceVariant) },
+            trailingIcon = if (value.isNotEmpty()) {
+                { StudioAction(MsGlyph.Close, "清除搜索", { onValue("") }) }
+            } else null,
+            singleLine = true, shape = shape, textStyle = MaterialTheme.typography.bodyMedium,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                imeAction = androidx.compose.ui.text.input.ImeAction.Search,
+            ),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = {
+                keyboard?.hide()
+                focus.clearFocus()
+            }),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = colors.surfaceContainerLow,
+                unfocusedContainerColor = colors.surfaceContainerLow,
+                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+            ),
+        )
+        if (focused && hint != null) Text(hint, Modifier.padding(start = 4.dp, top = 6.dp),
+            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    }
 }
 @Composable fun ChoicePill(label: String,selected: Boolean,trailingIcon: MsGlyph? = null,onClick: ()->Unit) {
     Surface(onClick,modifier=Modifier.semantics { this.selected = selected },shape=RoundedCornerShape(50),color=animateColorAsState(if(selected)MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,tween(180),label="filter").value,
@@ -124,12 +160,12 @@ val StudioMargin = 20.dp
         }
     }
 }
-@Composable fun ServingsControl(servings: Int,onChange: (Int)->Unit,modifier: Modifier=Modifier, range: IntRange = com.ezmenu.app.domain.ServingsRules.DETAIL_RANGE) {
+@Composable fun ServingsControl(servings: Int,onChange: (Int)->Unit,modifier: Modifier=Modifier, range: IntRange = com.ezmenu.app.domain.ServingsRules.DETAIL_RANGE, enabled: Boolean = true) {
     Surface(modifier,shape=RoundedCornerShape(12.dp),color=MaterialTheme.colorScheme.surfaceContainerLow){
         Row(verticalAlignment=Alignment.CenterVertically){
-            IconButton({onChange((servings-1).coerceAtLeast(range.first))},enabled=servings>range.first){MsIcon(MsGlyph.Remove,size=18.dp,contentDescription="减少份量")}
+            IconButton({onChange((servings-1).coerceAtLeast(range.first))},enabled=enabled && servings>range.first){MsIcon(MsGlyph.Remove,size=18.dp,contentDescription="减少份量")}
             Text(servings.toString()+" 人份",style=MaterialTheme.typography.labelLarge)
-            IconButton({onChange((servings+1).coerceAtMost(range.last))},enabled=servings<range.last){MsIcon(MsGlyph.Add,size=18.dp,contentDescription="增加份量")}
+            IconButton({onChange((servings+1).coerceAtMost(range.last))},enabled=enabled && servings<range.last){MsIcon(MsGlyph.Add,size=18.dp,contentDescription="增加份量")}
         }
     }
 }

@@ -422,6 +422,60 @@ class RecipeUiRegressionTest {
         }
     }
 
+    @Test fun libraryFindsTomatoEggsByInitialsAndFullPinyin() {
+        val title = prefix + "番茄炒蛋"
+        val other = prefix + "青椒炒蛋"
+        runBlocking {
+            val dao = app.services.database.recipeDao()
+            dao.insertRecipe(RecipeEntity(title = title))
+            dao.insertRecipe(RecipeEntity(title = other))
+        }
+        val search = compose.onNodeWithTag("library-search")
+        for (query in listOf("fqcd", "fanqiechaodan", "fanqie chaodan")) {
+            // Start with an empty result so an old card cannot satisfy the next assertion.
+            search.performTextReplacement(prefix + "无结果123")
+            Espresso.closeSoftKeyboard()
+            awaitText("没有符合条件的食谱")
+            search.performTextReplacement(query)
+            Espresso.closeSoftKeyboard()
+            awaitText(title)
+            compose.onNodeWithText(other).assertDoesNotExist()
+        }
+        compose.onNodeWithText(title).performClick()
+        awaitRecipeContent()
+        awaitText(title)
+    }
+
+    @Test fun carriesLibraryQueryToInspirationAndSearchesDraftDrawer() {
+        seed(origin = "BUILTIN")
+        val keyword = "回归食材$prefix 鸡蛋"
+        compose.onNodeWithTag("library-search").performTextReplacement(keyword)
+        Espresso.closeSoftKeyboard()
+        awaitText("没有符合条件的食谱")
+        compose.onNodeWithTag("library-grid").performScrollToNode(hasText("在灵感中搜索"))
+        compose.onNodeWithText("在灵感中搜索").performClick()
+        awaitText(prefix + "内置")
+        compose.onNodeWithTag("inspiration-search").assertTextContains(keyword)
+        compose.onNodeWithTag("nav-library").performClick()
+        awaitText("没有符合条件的食谱")
+        compose.onNodeWithTag("library-grid").performScrollToIndex(0)
+        compose.onNodeWithContentDescription("新建食谱").performClick()
+        awaitText("新建食谱")
+        compose.onNodeWithTag("recipe-title").performTextReplacement(prefix + "番茄浓汤")
+        Espresso.closeSoftKeyboard()
+        compose.onNodeWithText("暂存草稿").performClick()
+        awaitText("草稿箱")
+        val search = compose.onNodeWithTag("draft-search")
+        search.performTextReplacement("没有这个分类12345")
+        awaitText("没有找到相关草稿")
+        search.performTextReplacement("番茄农汤")
+        Espresso.closeSoftKeyboard()
+        awaitText(prefix + "番茄浓汤")
+        compose.onNodeWithText(prefix + "番茄浓汤").performClick()
+        awaitText("新建食谱")
+        compose.onNodeWithTag("recipe-title").assertTextContains(prefix + "番茄浓汤")
+    }
+
     @Test fun searchesIngredientFromBothTabsAndRecomputesLeftoverSuggestions() {
         seed();seed(origin="BUILTIN")
         val keyword="回归食材"+prefix
@@ -505,7 +559,7 @@ class RecipeUiRegressionTest {
     @Test fun a_emptyLibraryAndFilteredListsOfferRelevantActions() {
         val grid = compose.onNodeWithTag("library-grid")
         awaitText("写第一道食谱")
-        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        compose.onNodeWithTag("library-search").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithText("从灵感收录").performClick()
         compose.waitUntil(10000) { compose.onAllNodesWithTag("inspiration-grid").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("nav-library").performClick()
@@ -735,6 +789,9 @@ class RecipeUiRegressionTest {
         search.performImeAction()
         val card = hasTestTag("journal-card-$id")
         val list = compose.onNodeWithTag("journal-list")
+        // The search is asynchronous. Wait for the matching result before asking
+        // the lazy list to scroll, including when the keyboard is animating away.
+        compose.waitUntil(15_000) { compose.onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
         list.performScrollToNode(card)
         compose.onNode(card).performClick()
         val entry = compose.onNodeWithTag("journal-entry")

@@ -22,6 +22,7 @@ datastore = "1.1.7"
 # 它声明 kotlin-stdlib 2.2.0，与 Kotlin 2.2.20 匹配；3.4+ 可能基于 Kotlin 2.3 导致元数据读不了。
 coil = "3.3.0"
 exif = "1.4.1"
+tinyPinyin = "2.0.3"
 
 coroutines = "1.10.2"
 
@@ -47,6 +48,7 @@ compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
 androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exif" }
+tinypinyin = { module = "me.majiajie:tinypinyin", version.ref = "tinyPinyin" }
 
 # Room
 room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
